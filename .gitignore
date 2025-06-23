@@ -1,0 +1,7 @@
+git-annex-about
+git-annex-commit
+git-annex-commit-editmsg
+git-annex-index
+git-annex-ls-files
+git-annex-silent
+*.gz

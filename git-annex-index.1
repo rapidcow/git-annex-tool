@@ -1,0 +1,279 @@
+.\" Written in imitation of man-pages.7.gz
+.\" Syntax as documented in man(7), or groff_man(7)
+.\" A more user friendly version seems to be groff_man_style(7),
+.\" where \fB \fI \fR \fP are appropriately documented.
+.
+.TH git-annex-index 1 2025-01-19 "Shutil man pages"
+.
+.SH NAME
+git-annex-index \-
+.BR git-annex-add (1)
+with file extension awareness
+.
+.SH SYNOPSIS
+.SY "git annex-index"
+.\" Use RB+IR in turn creates bold flag + italic option name!
+.\" \| is thinspace (probably not so important in context of
+.\" literal monospace CONSOLES), \& is like \@ in TeX; \- is
+.\" for options - always!
+.RB [ \-d
+.IR tmpdir ]
+.RB [ \-\-edit ]
+.RB [ \-f
+.IR filter ]
+.RB [ \-h ]
+.RB [ \-n ]
+.RB [ \-m
+.IR message ]
+.RB [ \-i
+.IR file " | [\-\-]"
+.IR pathspec .\|.\|.\&]
+.YS
+.
+.SH DESCRIPTION
+Index and track files with git-annex, a process often known as
+.IR annexing .
+It involves three steps:
+.
+.\" Aside: "n" is a unit of measurement in groff, which
+.\" stands for the number of characters.
+.\" (The following RS/IP indentation is measured in this unit)
+.\" We're just going to omit it, since it's kind of silly
+.\" to make a special unit for the obvious measure of space...
+.RS 4
+.\" note that the indent has to be enough to accomodate for
+.\" the tag itself: if I said 2, or probably 3 even, then
+.\" this gets broken across two lines and everyone is sad.
+.IP (1) 4
+Compute a key for the given file uniquely determined by its content.
+.IP (2) \" inherit indentation from last IP
+Move the file into the git-annex object directory, and a
+symbolic link where the file used to be, pointing to its new home.
+.IP (3)
+Add said symbolic link to the Git index.
+.P \" XXX why do we need to add a newline ourselves???
+.RE
+.
+This process is usually handled by
+.BR git-annex-add (1),
+however it can sometimes be too lenient with what it considers
+to be an extension.  For example,
+.BR git-annex-add (1)
+would consider a file named
+.P \" yse blank lines to separate the "code blocks"
+.RS 4
+.EX
+.B Screen Recording 2022-07-07 at 01.33.23.mov
+.RE
+.EE
+.P
+to bear the file extension `.23.mov'.
+.I git-annex-index
+works around this shortcoming by uniformly giving each target
+file a unique name of the form <\fIhexadecimal-digits\fP> +
+<\fIextension\fR>, which is presented to
+.BR git-annex-add (1)
+while annexation takes place and is later restored to its original name.
+.
+.P
+By default, the extension is determined solely from the file name
+using the following logic:
+.RS 4
+.IP \[bu] 3
+if the associated MIME type of the extension found in the file name
+is well-known (e.g., \fBCAT.JPG\fP file is of type image/jpeg, and
+so is a \fBkitty.jpeg\fP), the typical extension associated with
+that MIME type is used (so \fBkitty.jpeg\fP and \fBCAT.JPG\fP
+would both map to the \fI.jpg\fP extension.)
+.IP \[bu]
+Otherwise, the component including and following the final dot is
+used as the extension, but only if the file name does not start
+the file name (e.g., \fI.nomedia\fP is not considered to be the
+extension of a file named \fB.nomedia\fP.)
+.IP \[bu]
+If none of the preceding cases works, then no extension is used.
+.P
+.RE
+.
+.SH OPTIONS
+.
+.I git-annex-index
+expects at least one pathspec either from the positional
+command-line arguments or a text file made of \fIpathspec\fPs.
+.
+.\" TP is the same as IP except it allows markup
+.TP
+.IR pathspec .\|.\|.\&
+.\" XXX GNU specific!!! this lets us put the two tags compactly side by side :)
+.TQ
+.BI -i " FILE"
+List of files or directories that
+.BR git-ls-files (1)
+understands.  If the \fIpathspec\fP is a file, then it
+must exist.  If a directory
+.
+In the first form, the \fIpathspec\fPs are simply all
+positional command-line arguments.
+In the second form, lines of \fIFILE\fP are used instead.
+It is an error to provide both and to provide neither.
+
+.TP
+.BI -d " tmpdir"
+Temporary directory to use.  It must be an unused path at
+the time of being called.
+The subdirectories
+.IB tmpdir /i
+and
+.IB tmpdir /o
+must also not be ignored by Git, or
+.I git-annex-index
+will tell you to pick another path.
+Defaults to "tmp".
+.
+.TP
+.B \-\-edit
+If given, call
+.BI git-annex-commit-editmsg (1)
+with the "edit" argument.  Use this if you want
+.I git-annex-index
+give you a chance to edit pre-configured commit message.
+Alternatively, change the pre-configured message with the
+.B \-m
+flag.
+.
+.TP
+.BI \-f " FILTER"
+Specify a custom filter used to decide a better extension than
+.I git-annex-index
+probably would have.
+.I FILTER
+should be the path to an executable that reads full file
+paths from stdin and writes an appropriate file extension
+for it to stdout.  Output is expected to be unbuffered,
+as the interprocess communication is done synchronously.
+Each line of the output should either be a valid file
+extension starting with a dot, the empty string, or a
+single dot if the filter would rather leave the job to
+.IR git-annex-index .
+See FILTER for examples.
+.
+.TP
+.B \-n
+If passed, do a dry run but do not index any files.
+This option is useful for a proof of concept, such as
+checking whether \fItmpdir\fP is a valid directory
+.I git-annex-index
+can use and seeing if
+.I git-annex-index
+made any mistakes indexing what it shouldn't be indexing
+or if a better extension is suited for certain files
+(see
+.BI \-f " FILTER"
+for just how to the latter.)
+.TP
+.BI \-m " MESSAGE"
+Set the initial commit message.  You will get a chance to
+edit this if you pass
+.BR \-\-edit ,
+but otherwise it simply is the commit message.
+Defaults to "update with git-annex-index".
+.
+Note that while leading "#" signs are probably stripped
+from the commit message in the presence of a
+.B \-\-edit
+flag, it will be included without it, so in that case make
+sure to set the message to exactly the way you want it.
+.
+.SH FILTER
+.
+Here is an untested example in hopes of showcasing the
+power of filters.
+Let's say you just had the great revelation that Open Office
+XML files, Scratch 2.0 files, and MuseScore 3 files are all
+secretly ZIP files, and you don't like how the extension is
+telling you otherwise.  Then you can use the following filter:
+.
+.P
+.RS 4
+.EX
+$ \fBcat judge\fP
+#!/usr/bin/env perl
+use v5.36;
+$| = 1; # turn on autoflush
+while (<STDIN>) {
+    chomp; my $suffix = ".";
+    if (/[^\e/][.](sb2|docx|xlsx|pptx|mscz)$/i) {
+        $suffix = ".zip";
+    }
+    say ($suffix);
+}
+.EE
+.RE
+.P
+You can try talking to it yourself:
+.P
+.\" man-pages(7) says that we ought to indicate
+.\" human input with bold text -- intro(1) happens
+.\" to do the same too, as a matter of fact!
+.RS 4
+.EX
+$ \fB./judge\fP
+.B File.sb2
+\&.zip
+.B Garbage.docx
+\&.zip
+.B Music.mscz
+\&.zip
+.B Something_else.txt
+\&.
+.EE
+.RE
+.P
+And you can use the filter like this!
+.P
+.RS 4
+.EX
+git annex-index \fB-f ./judge\fP <\fIpathspec\fP>...
+.EE
+.RE
+.
+.SH BUGS
+.
+The temporary directory may not be cleaned up after an abrupt
+interruption (SIGINT).  It appears safe to simply \fBrm \-rf\fP
+the temporary directory, as long as all files are restored and
+.IB tmpdir /o
+is empty.
+.
+.P
+.I git-annex-index
+currently does not expect C strings from
+.BR git-ls-files (1),
+which means that trying to add any files with
+non-printable-ASCII printable file names causes
+all git operations to freak out.  The only solution
+as of now is to force
+.I core.quotePath
+to be false in your repository:
+.P
+.RS 4
+.EX
+git \fB-c core.quotePath=false\fP annex-index [\fIoptions\fP] \fIfiles\fP ...
+.EE
+.RE
+.P
+.I git-annex-index
+does not respect certain file extensions (e.g., XML turns
+into .xsl, DLL into .exe, .log into .txt). This is due to the
+.I mimetype
+library overnormalizing the file extension in extension
+to MIME type round-trip.
+.
+Also, any gunzip'd file would lose its .gz extension because
+.BR git-annex-index (1)
+discards information of the compression method as it
+currently does not know what to do with it.  I might
+consider teaching it sometime later.
+.
+.SH SEE ALSO
+.BR git-annex-add (1)
