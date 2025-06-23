@@ -1,0 +1,27 @@
+git-annex-* scripts ported from my/project/shutil.
+they turn out to be useful enough that i've installed on
+both my laptops.  about to install to a third computer so
+i thought i'd package it.
+
+I keep this in my ~/.gitconfig, which is admittedly annoying,
+but sometimes less annoying than having to see a random
+"update" commit appear in my git-annex log:
+
+[annex]
+	commitmessage-command = git annex-commit-editmsg
+
+related by the way, is this ginormous git-rebase config for
+absolute determinism: (you may change change %aI, %cI to
+whichever date format you like, though it should include the
+time zone, if possible.)
+
+[rebase]
+        instructionFormat = %s%nexec GIT_AUTHOR_DATE=\"%aI\" GIT_AUTHOR_NAME=\"%aN\" GIT_AUTHOR_EMAIL=\"%aE\" GIT_COMMITTER_DATE=\"%cI\" GIT_COMMITTER_NAME=\"%cN\" GIT_COMMITTER_EMAIL=\"%cE\" git commit --amend --reset-author --no-edit --cleanup=verbatim%n
+
+administrators! use make install prefix=PATH to specify
+install target.
+
+you may freely this code for private use but re-distribution
+is not allowed. ask me if you care; this is *my* code i took
+the time to write.  i don't feel like handing it all out to
+the whole wide world yet!
