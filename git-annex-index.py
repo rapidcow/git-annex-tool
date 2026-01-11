@@ -121,7 +121,7 @@ def main(argv):
         else:
             processed = map_from_iterable(index, blobs, dryrun, args.f, args.pathspec)
         if processed:
-            cmd = ['git', '-c', f'annex.commitmessage={args.m}']
+            cmd = ['git', '-c', f'annex.commitmessage={args.m}', 'annex']
             cmd.extend(['add', blobs])
             subprocess.run(cmd, check=True)
 
