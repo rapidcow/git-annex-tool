@@ -77,7 +77,6 @@ def main(argv):
     parser.add_argument('-d', metavar='DIR', help='temp dir to use', default='tmp')
     parser.add_argument('-m', metavar='MESSAGE', help='commit message',
                         default='update with git-annex-index')
-    parser.add_argument('--edit', action='store_true', help='edit commit message')
     parser.add_argument('-f', metavar='FILTER', help='file extension filter')
     parser.add_argument('pathspec', nargs='*', help='paths to add')
     args = parser.parse_args(argv)
@@ -122,10 +121,7 @@ def main(argv):
         else:
             processed = map_from_iterable(index, blobs, dryrun, args.f, args.pathspec)
         if processed:
-            cmd = ['git', 'annex-commit']
-            if args.edit:
-                cmd.append('-i')
-            cmd.append(args.m)
+            cmd = ['git', '-c', f'annex.commitmessage={args.m}']
             cmd.extend(['add', blobs])
             subprocess.run(cmd, check=True)
 
@@ -136,7 +132,7 @@ def main(argv):
                 subprocess.run(
                     ['git', 'mv', '-v', '--', ofile, file], check=True)
                 subprocess.run(
-                    ['git', 'annex-silent', 'fix', '--', file], check=True)
+                    ['git', '-c', 'annex.alwayscommit=false', 'annex', 'fix', '--', file], check=True)
             rollback = False
         else:
             print('nothing added. no action is required.')
