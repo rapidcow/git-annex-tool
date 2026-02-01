@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
+
 import argparse
 import hashlib
 import mimetypes
@@ -7,6 +7,8 @@ import os
 import shutil
 import subprocess
 import sys
+
+DEBUG = 0
 
 def chomp(line, marker='\n'):
     try:
@@ -29,14 +31,16 @@ def hashfile(file):
     return h.hexdigest()
 
 def ls_files(path, our_prefix):
-    # adding --cached just so git doesn't throw an error
-    # if i say index <literally any index file>
+    # adding --cached just so --error-unmatch doesn't die
+    # if i run this on any file that is already indexed
     glf = subprocess.Popen(
-        ['git', 'ls-files', '--cached', '--others', '--modified',
+        ['git', '-c', 'core.quotePath=true', 'ls-files',
+         '--cached', '--others', '--modified',
          '-t', '--error-unmatch', '--', path],
         stdout=subprocess.PIPE, text=True, encoding='utf-8')
     gci = subprocess.Popen(
-        ['git', 'check-ignore', '--stdin', '-v', '-n'],
+        ['git', '-c', 'core.quotePath=true', 'check-ignore',
+         '--stdin', '-v', '-n'],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         text=True, encoding='utf-8')
     # apply gitignore
@@ -49,18 +53,29 @@ def ls_files(path, our_prefix):
         if matched != '::':
             continue
         file = chomp(file)
+        # Handle Git quote
+        if file.startswith('"'):
+            binfile = (file[1:-1]
+                .encode('latin-1')
+                .decode('unicode_escape')
+                .encode('latin-1'))
+            unifile = binfile.decode('utf-8')
+        else:
+            unifile = file
         # ignore us
-        if any(file.startswith(prefix) for prefix in our_prefix):
+        if any(unifile.startswith(prefix) for prefix in our_prefix):
             continue
-        if os.path.islink(file):
-            if '.git/annex/' in os.readlink(file):
-                print('note: skipping git-annex link %r'
-                      % (chomp(file),), file=sys.stderr)
+        if os.path.islink(unifile):
+            if '.git/annex/' in os.readlink(unifile):
+                if DEBUG > 1:
+                    print('note: skipping git-annex link %r'
+                          % (unifile,), file=sys.stderr)
             else:
-                print('note: skipping symbolic link %r'
-                      % (chomp(file),), file=sys.stderr)
+                if DEBUG > 0:
+                    print('note: skipping symbolic link %r'
+                          % (unifile,), file=sys.stderr)
             continue
-        yield status, file
+        yield status, unifile
     glf.terminate()
     gci.terminate()
     code = glf.returncode or gci.returncode
@@ -75,8 +90,10 @@ def main(argv):
     parser.add_argument('-n', action='store_true', help='dry run and exit '
                         '(guaranteed to inflict no git-annex side effects)')
     parser.add_argument('-d', metavar='DIR', help='temp dir to use', default='tmp')
+    parser.add_argument('-v', help='verbosity', action='count')
     parser.add_argument('-m', metavar='MESSAGE', help='commit message',
                         default='update with git-annex-index')
+    parser.add_argument('--slow-it-down', help='restore legacy behavior', action='store_true')
     parser.add_argument('--edit', action='store_true', help='edit commit message')
     parser.add_argument('-f', metavar='FILTER', help='file extension filter')
     parser.add_argument('pathspec', nargs='*', help='paths to add')
@@ -85,6 +102,8 @@ def main(argv):
         raise ValueError('missing -i and pathspec')
     if args.i is not None and args.pathspec:
         raise ValueError('conflicting options: -i and pathspec')
+    if args.f is None:
+        args.f = os.environ.get('GIT_ANNEX_INDEX_FILTER')
 
     # make sure anything in tmp/*/ actually gets indexed
     # or else git annex add will be very awkward
@@ -112,6 +131,7 @@ def main(argv):
     rollback = True
     dryrun = args.n
     processed = 0
+    slowwww = args.slow_it_down
     try:
         if args.i is not None:
             if args.i == '-':
@@ -121,6 +141,7 @@ def main(argv):
                     processed = map_from_iterable(index, blobs, dryrun, args.f, fp)
         else:
             processed = map_from_iterable(index, blobs, dryrun, args.f, args.pathspec)
+
         if processed:
             cmd = ['git', 'annex-commit']
             if args.edit:
@@ -129,16 +150,38 @@ def main(argv):
             cmd.extend(['add', blobs])
             subprocess.run(cmd, check=True)
 
+            fixme = []
+            forgetme = []
             for e in os.scandir(index):
                 with open(e, encoding='utf-8') as inner:
                     extension, file = inner.read().split(' ', 1)
                 ofile = os.path.join(blobs, e.name + extension)
-                subprocess.run(
-                    ['git', 'mv', '-v', '--', ofile, file], check=True)
-                subprocess.run(
-                    ['git', 'annex-silent', 'fix', '--', file], check=True)
+                if slowwww:
+                    subprocess.run(
+                        ['git', 'mv', '-v', '--', ofile, file], check=True)
+                    subprocess.run(
+                        ['git', 'annex-silent', 'fix', '--', file], check=True)
+                else:
+                    if not os.path.exists(file):
+                        os.replace(ofile, file)
+                        print('+', 'mv', repr(ofile), repr(file))
+                        fixme.append(file)
+                        forgetme.append(ofile)
+                    else:
+                        print('#', 'mv', repr(ofile), repr(file))
+
             rollback = False
-        else:
+
+            ARG_MAX = 1024
+            n = len(fixme)
+            for i in range(0, n, ARG_MAX):
+                j = min(i + ARG_MAX, n)
+                subprocess.run(['git', 'update-index', '--add', '--', *fixme[i:j]], check=True)
+                subprocess.run(['git', 'update-index', '--remove', '--', *forgetme[i:j]], check=True)
+            for i in range(0, n, ARG_MAX):
+                j = min(i + ARG_MAX, n)
+                subprocess.run(['git', 'annex-silent', 'fix', '--', *fixme[i:j]], check=True)
+        elif not dryrun:
             print('nothing added. no action is required.')
     finally:
         if not dryrun and rollback:
@@ -148,7 +191,7 @@ def main(argv):
                 ofile = os.path.join(blobs, e.name + extension)
                 if not os.path.exists(file):
                     try:
-                        os.rename(ofile, file)
+                        os.replace(ofile, file)
                     except OSError:
                         pass
         shutil.rmtree(args.d, ignore_errors=True)
