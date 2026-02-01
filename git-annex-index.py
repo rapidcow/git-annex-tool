@@ -104,6 +104,8 @@ def main(argv):
         raise ValueError('conflicting options: -i and pathspec')
     if args.f is None:
         args.f = os.environ.get('GIT_ANNEX_INDEX_FILTER')
+    if args.edit:
+        sys.exit("error: Until we find a way to invoke EDITOR, --edit is unimplemented. Sorry :(")
 
     # make sure anything in tmp/*/ actually gets indexed
     # or else git annex add will be very awkward
@@ -143,10 +145,7 @@ def main(argv):
             processed = map_from_iterable(index, blobs, dryrun, args.f, args.pathspec)
 
         if processed:
-            cmd = ['git', 'annex-commit']
-            if args.edit:
-                cmd.append('-i')
-            cmd.append(args.m)
+            cmd = ['git', '-c', f'annex.commitmessage={args.m}', 'annex']
             cmd.extend(['add', blobs])
             subprocess.run(cmd, check=True)
 
@@ -160,7 +159,8 @@ def main(argv):
                     subprocess.run(
                         ['git', 'mv', '-v', '--', ofile, file], check=True)
                     subprocess.run(
-                        ['git', 'annex-silent', 'fix', '--', file], check=True)
+                        ['git', '-c', 'annex.alwayscommit=false',
+                         'annex', 'fix', '--', file], check=True)
                 else:
                     if not os.path.exists(file):
                         os.replace(ofile, file)
@@ -180,7 +180,8 @@ def main(argv):
                 subprocess.run(['git', 'update-index', '--remove', '--', *forgetme[i:j]], check=True)
             for i in range(0, n, ARG_MAX):
                 j = min(i + ARG_MAX, n)
-                subprocess.run(['git', 'annex-silent', 'fix', '--', *fixme[i:j]], check=True)
+                subprocess.run(['git', '-c', 'annex.alwayscommit=false',
+                                'annex', 'fix', '--', *fixme[i:j]], check=True)
         elif not dryrun:
             print('nothing added. no action is required.')
     finally:
