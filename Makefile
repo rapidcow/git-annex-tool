@@ -6,6 +6,7 @@ prog=	git-annex-about \
 	git-annex-silent
 man1=	git-annex-index.1.gz
 prefix=	/usr/local
+mandir=	${prefix}/share/man
 
 all: ${prog} ${man1}
 
@@ -33,7 +34,7 @@ install: ${prog} ${man1}
 	install -m 755 git-annex-index ${prefix}/bin/
 	install -m 755 git-annex-ls-files ${prefix}/bin/
 	install -m 755 git-annex-silent ${prefix}/bin/
-	install -m 755 -d ${prefix}/share/man/man1
-	install -m 644 git-annex-index.1.gz ${prefix}/share/man/man1/
+	install -m 755 -d ${mandir}/man1/
+	install -m 644 git-annex-index.1.gz ${mandir}/man1
 
 .PHONY: all clean install
