@@ -211,7 +211,7 @@ def map_from_iterable(index, blobs, dryrun, efilter, iterable):
     for line in iterable:
         for status, file in ls_files(chomp(line), forbidden):
             # untracked or changed are fine
-            if not (status == '?' or status == 'C'):
+            if status not in '?C':
                 continue
             filehash = hashfile(file)
 
