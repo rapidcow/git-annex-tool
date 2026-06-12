@@ -59,7 +59,10 @@ def main():
 
     try:
         _main(cmd, key, enabled, index)
-    except (BrokenPipeError, EOFError):
+    except BrokenPipeError:
+        # Advice by https://docs.python.org/3/library/signal.html#note-on-sigpipe
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
         sys.exit(0)
 
 def _main(cmd, key, enabled, index):
@@ -104,10 +107,4 @@ def _main(cmd, key, enabled, index):
     return status
 
 if __name__ == '__main__':
-    try:
-        sys.exit(main())
-    except BrokenPipeError:
-        # Advice by https://docs.python.org/3/library/signal.html#note-on-sigpipe
-        devnull = os.open(os.devnull, os.O_WRONLY)
-        os.dup2(devnull, sys.stdout.fileno())
-        sys.exit(1)
+    sys.exit(main())
