@@ -157,8 +157,18 @@ def main(argv):
         else:
             processed = map_from_iterable(index, blobs, dryrun, args.f, args.pathspec)
 
+        if shutil.which('git-annex-commit') and shutil.which('git-annex-commit-editmsg'):
+            annex_mesg = ['annex', 'commit', args.m]
+        else:
+            annex_mesg = ['-c', f'annex.commitmessage={args.m}', 'annex']
+
+        if shutil.which('git-annex-silent'):
+            annex_stfu = ['annex', 'silent']
+        else:
+            annex_stfu = ['-c', 'annex.alwayscommit=false', 'annex']
+
         if processed:
-            cmd = ['git', '-c', f'annex.commitmessage={args.m}', 'annex']
+            cmd = ['git', *annex_mesg]
             cmd.extend(['add', blobs])
             subprocess.run(cmd, check=True)
 
@@ -172,8 +182,7 @@ def main(argv):
                     subprocess.run(
                         ['git', 'mv', '-v', '--', ofile, file], check=True)
                     subprocess.run(
-                        ['git', '-c', 'annex.alwayscommit=false',
-                         'annex', 'fix', '--', file], check=True)
+                        [*git_annex_stfu, 'annex', 'fix', '--', file], check=True)
                 else:
                     if not os.path.exists(file):
                         os.replace(ofile, file)
@@ -189,8 +198,10 @@ def main(argv):
             n = len(fixme)
             for i in range(0, n, ARG_MAX):
                 j = min(i + ARG_MAX, n)
-                subprocess.run(['git', 'update-index', '--add', '--', *fixme[i:j]], check=True)
-                subprocess.run(['git', 'update-index', '--remove', '--', *forgetme[i:j]], check=True)
+                subprocess.run(['git', *annex_stfu, 'update-index',
+                                '--add', '--', *fixme[i:j]], check=True)
+                subprocess.run(['git', *annex_stfu, 'update-index',
+                                '--remove', '--', *forgetme[i:j]], check=True)
             for i in range(0, n, ARG_MAX):
                 j = min(i + ARG_MAX, n)
                 subprocess.run(['git', '-c', 'annex.alwayscommit=false',
