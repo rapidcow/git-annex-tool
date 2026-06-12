@@ -100,4 +100,15 @@ def _main(cmd, key, enabled, index):
     return status
 
 if __name__ == '__main__':
-    sys.exit(main())
+    exitcode = 1
+    try:
+        exitcode = main()
+        # Python IO buffers stdout.  We cannot have
+        # EPIPE catch us by surprise on our way out,
+        # so force that to explode early on.
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # Advice by https://docs.python.org/3/library/signal.html#note-on-sigpipe
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+    sys.exit(exitcode)
