@@ -221,7 +221,7 @@ def map_from_iterable(index, blobs, dryrun, efilter, iterable):
         efiltproc = None
     forbidden = (index, blobs) # it's okay to not require trailing
     # slash since nobody except us will have the "tmp/" prefix anyways
-    seen = set()
+    seen = set()  # "HC" may show up twice as separate entries? wtf!?
     for line in iterable:
         for status, file in ls_files(chomp(line), forbidden):
             if file in seen:
