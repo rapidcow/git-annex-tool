@@ -65,7 +65,17 @@ def ls_files(path, our_prefix):
         # ignore us
         if any(unifile.startswith(prefix) for prefix in our_prefix):
             continue
-        if os.path.islink(unifile):
+        # git annex filter lies to us: "H" at a symlink *may*
+        # mask a type change.  (That git-annex WILL canonicalize
+        # incorrectly if we leave it to, say, git-annex-lock!!!)
+        #
+        # To give it the benefit of the doubt i am going to
+        # assume all symlinks whose target exists is up for
+        # a re-key / re-injection.
+        if os.path.islink(unifile) and not (
+            '.git/annex/' in os.readlink(unifile) and
+            os.path.exists(unifile) and status in 'CH'
+        ):
             if '.git/annex/' in os.readlink(unifile):
                 if DEBUG > 1:
                     print('note: skipping git-annex link %r'
@@ -83,6 +93,8 @@ def ls_files(path, our_prefix):
         sys.exit(code)
 
 def main(argv):
+    global DEBUG
+
     parser = argparse.ArgumentParser(
         prog='git annex-index',
         description='git-annex-add that cares about normalizing keys')
@@ -90,7 +102,7 @@ def main(argv):
     parser.add_argument('-n', action='store_true', help='dry run and exit '
                         '(guaranteed to inflict no git-annex side effects)')
     parser.add_argument('-d', metavar='DIR', help='temp dir to use', default='tmp')
-    parser.add_argument('-v', help='verbosity', action='count')
+    parser.add_argument('-v', help='verbosity', action='count', default=0)
     parser.add_argument('-m', metavar='MESSAGE', help='commit message',
                         default='update with git-annex-index')
     parser.add_argument('--slow-it-down', help='restore legacy behavior', action='store_true')
@@ -106,6 +118,7 @@ def main(argv):
         args.f = os.environ.get('GIT_ANNEX_INDEX_FILTER')
     if args.edit:
         sys.exit("error: Until we find a way to invoke EDITOR, --edit is unimplemented. Sorry :(")
+    DEBUG = args.v
 
     # make sure anything in tmp/*/ actually gets indexed
     # or else git annex add will be very awkward
@@ -208,11 +221,24 @@ def map_from_iterable(index, blobs, dryrun, efilter, iterable):
         efiltproc = None
     forbidden = (index, blobs) # it's okay to not require trailing
     # slash since nobody except us will have the "tmp/" prefix anyways
+    seen = set()
     for line in iterable:
         for status, file in ls_files(chomp(line), forbidden):
-            # untracked or changed are fine
-            if not (status == '?' or status == 'C'):
+            if file in seen:
                 continue
+            seen.add(file)
+            # untracked or changed are fine
+            if status not in '?C':
+                continue
+
+            # We let 'H' through only if we let it through earlier
+            # in ls_files() as an annexed file awaiting a re-key.
+            # Innocent files *can* get flagged otherwise because
+            # for some fabulous reason, the same status is reported
+            # for unrelated files.  Thanks for nothing, git-annex!
+            if status == 'H' and not os.path.islink(ifile):
+                continue
+
             filehash = hashfile(file)
 
             ifile = os.path.join(index, filehash)
