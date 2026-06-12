@@ -97,18 +97,17 @@ def _main(cmd, key, enabled, index):
                 lost = 0
         print(''.join(critters), info[key])
         status |= lost
+    # Python IO buffers stdout.  We cannot have
+    # EPIPE catch us by surprise on our way out,
+    # so force that to explode early on.
+    sys.stdout.flush()
     return status
 
 if __name__ == '__main__':
-    exitcode = 1
     try:
-        exitcode = main()
-        # Python IO buffers stdout.  We cannot have
-        # EPIPE catch us by surprise on our way out,
-        # so force that to explode early on.
-        sys.stdout.flush()
+        sys.exit(main())
     except BrokenPipeError:
         # Advice by https://docs.python.org/3/library/signal.html#note-on-sigpipe
         devnull = os.open(os.devnull, os.O_WRONLY)
         os.dup2(devnull, sys.stdout.fileno())
-    sys.exit(exitcode)
+        sys.exit(1)
