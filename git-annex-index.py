@@ -162,10 +162,11 @@ def main(argv):
         else:
             annex_mesg = ['-c', f'annex.commitmessage={args.m}', 'annex']
 
+        stealthily = ['-c', 'annex.alwayscommit=false']
         if shutil.which('git-annex-silent'):
             annex_stfu = ['annex', 'silent']
         else:
-            annex_stfu = ['-c', 'annex.alwayscommit=false', 'annex']
+            annex_stfu = [*stealthily, 'annex']
 
         if processed:
             cmd = ['git', *annex_mesg]
@@ -180,9 +181,9 @@ def main(argv):
                 ofile = os.path.join(blobs, e.name + extension)
                 if slowwww:
                     subprocess.run(
-                        ['git', 'mv', '-v', '--', ofile, file], check=True)
+                        ['git', *stealthily, 'mv', '-v', '--', ofile, file], check=True)
                     subprocess.run(
-                        [*git_annex_stfu, 'annex', 'fix', '--', file], check=True)
+                        ['git', *annex_stfu, 'fix', '--', file], check=True)
                 else:
                     if not os.path.exists(file):
                         os.replace(ofile, file)
@@ -198,14 +199,13 @@ def main(argv):
             n = len(fixme)
             for i in range(0, n, ARG_MAX):
                 j = min(i + ARG_MAX, n)
-                subprocess.run(['git', *annex_stfu, 'update-index',
+                subprocess.run(['git', *stealthily, 'update-index',
                                 '--add', '--', *fixme[i:j]], check=True)
-                subprocess.run(['git', *annex_stfu, 'update-index',
+                subprocess.run(['git', *stealthily, 'update-index',
                                 '--remove', '--', *forgetme[i:j]], check=True)
             for i in range(0, n, ARG_MAX):
                 j = min(i + ARG_MAX, n)
-                subprocess.run(['git', '-c', 'annex.alwayscommit=false',
-                                'annex', 'fix', '--', *fixme[i:j]], check=True)
+                subprocess.run(['git', *annex_stfu, 'fix', '--', *fixme[i:j]], check=True)
         elif not dryrun:
             print('nothing added. no action is required.')
     finally:
