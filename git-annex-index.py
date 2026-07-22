@@ -31,66 +31,69 @@ def hashfile(file):
     return h.hexdigest()
 
 def ls_files(path, our_prefix):
-    # adding --cached just so --error-unmatch doesn't die
-    # if i run this on any file that is already indexed
-    glf = subprocess.Popen(
-        ['git', '-c', 'core.quotePath=true', 'ls-files',
-         '--cached', '--others', '--modified',
-         '-t', '--error-unmatch', '--', path],
-        stdout=subprocess.PIPE, text=True, encoding='utf-8')
-    gci = subprocess.Popen(
-        ['git', '-c', 'core.quotePath=true', 'check-ignore',
-         '--stdin', '-v', '-n'],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        text=True, encoding='utf-8')
-    # apply gitignore
-    for line in glf.stdout:
-        status, file = line.split(' ', 1)
-        gci.stdin.write(file)
-        gci.stdin.flush()
-        ignore = gci.stdout.readline()
-        matched, _ = ignore.split('\t', 1)
-        if matched != '::':
+    # porcelain=v2 gives us index-mode vs worktree-mode directly, so we
+    # can tell a real type change (git-annex symlink materialized into
+    # a regular file) apart from an ordinary content edit -- something
+    # `ls-files -t`'s H/C tags cannot do (both look identical there).
+    # -z sidesteps core.quotePath entirely (raw, unescaped paths), and
+    # plain `git status` already honors .gitignore, so no separate
+    # check-ignore pass is needed for untracked files.
+    proc = subprocess.Popen(
+        ['git', 'status', '--porcelain=v2', '-z',
+         '--untracked-files=all', '--no-renames', '--', path],
+        stdout=subprocess.PIPE)
+    data = proc.stdout.read()
+    proc.stdout.close()
+    code = proc.wait()
+    if code:
+        sys.exit(code)
+
+    for token in data.split(b'\0'):
+        if not token:
             continue
-        file = chomp(file)
-        # Handle Git quote
-        if file.startswith('"'):
-            binfile = (file[1:-1]
-                .encode('latin-1')
-                .decode('unicode_escape')
-                .encode('latin-1'))
-            unifile = binfile.decode('utf-8')
+        line = token.decode('utf-8')
+        kind = line[0]
+        if kind == '1':
+            # 1 <XY> <sub> <mHead> <mIndex> <mWorktree> <hHead> <hIndex> <path>
+            fields = line.split(' ', 8)
+            mode_index, mode_worktree, file = fields[4], fields[5], fields[8]
+            # Only the git-annex materialization case is our business:
+            # a symlink in the index (git-annex's placeholder) that has
+            # become a regular file on disk.  A same-mode content edit
+            # of an ordinary tracked file must NOT be re-keyed just for
+            # having been touched -- `git rm --cached` it first if you
+            # want it picked up (it'll then show up as untracked below).
+            if mode_index != '120000' or mode_worktree not in ('100644', '100755'):
+                continue
+            status = 'T'
+        elif kind == '?':
+            file = line.split(' ', 1)[1]
+            status = '?'
         else:
-            unifile = file
-        # ignore us
-        if any(unifile.startswith(prefix) for prefix in our_prefix):
+            # 'u' (unmerged): not our concern
             continue
-        # git annex filter lies to us: "H" at a symlink *may*
-        # mask a type change.  (That git-annex WILL canonicalize
-        # incorrectly if we leave it to, say, git-annex-lock!!!)
-        #
-        # To give it the benefit of the doubt i am going to
-        # assume all symlinks whose target exists is up for
-        # a re-key / re-injection.
-        if os.path.islink(unifile) and not (
-            '.git/annex/' in os.readlink(unifile) and
-            os.path.exists(unifile) and status in 'CH'
-        ):
-            if '.git/annex/' in os.readlink(unifile):
+
+        # ignore us
+        if any(file.startswith(prefix) for prefix in our_prefix):
+            continue
+
+        # A path that is *currently* a symlink in the worktree is never
+        # a re-index candidate: an untracked symlink is just weird, and
+        # a still-symlinked git-annex placeholder hasn't been
+        # materialized into real content yet (mode_worktree above
+        # already rules this out for tracked entries, but a stray
+        # untracked symlink needs this check explicitly).
+        if os.path.islink(file):
+            if '.git/annex/' in os.readlink(file):
                 if DEBUG > 1:
                     print('note: skipping git-annex link %r'
-                          % (unifile,), file=sys.stderr)
+                          % (file,), file=sys.stderr)
             else:
                 if DEBUG > 0:
                     print('note: skipping symbolic link %r'
-                          % (unifile,), file=sys.stderr)
+                          % (file,), file=sys.stderr)
             continue
-        yield status, unifile
-    glf.terminate()
-    gci.terminate()
-    code = glf.returncode or gci.returncode
-    if code:
-        sys.exit(code)
+        yield status, file
 
 def main(argv):
     global DEBUG
@@ -232,22 +235,17 @@ def map_from_iterable(index, blobs, dryrun, efilter, iterable):
         efiltproc = None
     forbidden = (index, blobs) # it's okay to not require trailing
     # slash since nobody except us will have the "tmp/" prefix anyways
-    seen = set()  # "HC" may show up twice as separate entries? wtf!?
+    seen = set()  # dedup across overlapping pathspecs, not within a
+    # single ls_files() call -- porcelain=v2 never reports a path twice
     for line in iterable:
         for status, file in ls_files(chomp(line), forbidden):
             if file in seen:
                 continue
             seen.add(file)
-            # untracked or changed are fine
-            if status not in '?C':
-                continue
-
-            # We let 'H' through only if we let it through earlier
-            # in ls_files() as an annexed file awaiting a re-key.
-            # Innocent files *can* get flagged otherwise because
-            # for some fabulous reason, the same status is reported
-            # for unrelated files.  Thanks for nothing, git-annex!
-            if status == 'H' and not os.path.islink(ifile):
+            # untracked ('?') or a git-annex type-change ('T') are the
+            # only statuses ls_files() ever yields; anything else was
+            # already filtered out there.
+            if status not in '?T':
                 continue
 
             filehash = hashfile(file)
