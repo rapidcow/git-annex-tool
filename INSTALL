@@ -1,5 +1,5 @@
 Install for ethan (Arch Linux with GNU stow):
 
-	make install \
-	prefix=/usr/local/opt/git-annex \
-	mandir=/usr/local/opt/git-annex/man
+	# make install \
+	prefix=/usr/local/opt/git-annex-tool \
+	mandir=/usr/local/opt/git-annex-tool/man
