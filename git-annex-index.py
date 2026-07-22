@@ -35,23 +35,18 @@ def ls_files(path, our_prefix):
     # can tell a real type change (git-annex symlink materialized into
     # a regular file) apart from an ordinary content edit -- something
     # `ls-files -t`'s H/C tags cannot do (both look identical there).
-    # -z sidesteps core.quotePath entirely (raw, unescaped paths), and
-    # plain `git status` already honors .gitignore, so no separate
-    # check-ignore pass is needed for untracked files.
+    # Reading line-by-line (not -z) lets us process paths as git streams
+    # them out instead of slurping the whole status output into memory
+    # first; that does mean dealing with git's quoting ourselves, same
+    # as before.  Plain `git status` already honors .gitignore, so no
+    # separate check-ignore pass is needed for untracked files.
     proc = subprocess.Popen(
-        ['git', 'status', '--porcelain=v2', '-z',
-         '--untracked-files=all', '--no-renames', '--', path],
-        stdout=subprocess.PIPE)
-    data = proc.stdout.read()
-    proc.stdout.close()
-    code = proc.wait()
-    if code:
-        sys.exit(code)
-
-    for token in data.split(b'\0'):
-        if not token:
-            continue
-        line = token.decode('utf-8')
+        ['git', '-c', 'core.quotePath=true', 'status',
+         '--porcelain=v2', '--untracked-files=all', '--no-renames',
+         '--', path],
+        stdout=subprocess.PIPE, text=True, encoding='utf-8')
+    for raw_line in proc.stdout:
+        line = chomp(raw_line)
         kind = line[0]
         if kind == '1':
             # 1 <XY> <sub> <mHead> <mIndex> <mWorktree> <hHead> <hIndex> <path>
@@ -72,6 +67,14 @@ def ls_files(path, our_prefix):
         else:
             # 'u' (unmerged): not our concern
             continue
+
+        # Handle Git quote
+        if file.startswith('"'):
+            binfile = (file[1:-1]
+                .encode('latin-1')
+                .decode('unicode_escape')
+                .encode('latin-1'))
+            file = binfile.decode('utf-8')
 
         # ignore us
         if any(file.startswith(prefix) for prefix in our_prefix):
@@ -94,6 +97,10 @@ def ls_files(path, our_prefix):
                           % (file,), file=sys.stderr)
             continue
         yield status, file
+    proc.stdout.close()
+    code = proc.wait()
+    if code:
+        sys.exit(code)
 
 def main(argv):
     global DEBUG
