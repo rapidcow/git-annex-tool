@@ -1,0 +1,24 @@
+i felt like some of the lines could have been better
+wrapped (by me -- for Claude it was good enough =v=)
+
+$ ~/tree/utils/diff-range rpi/HEAD 3 @
+ORIG = e97f55daf3b8ffea05ae3ccdc7788a34f103ea51 (rpi/HEAD)
+HEAD = f32adddb9c8b1e966490cceb3dee5eef490c7d4a (@)
+ 0:  e97f55d =  0:  f32addd commit-editmsg: Don't pin bash path
+ 1:  60bdf3f =  1:  fbeb8f6 Manpage section should be consistently roman
+ 2:  30cbd06 !  2:  52d64e1 git-annex-index.py: stream porcelain=v2 output instead of slurping it
+--- a/30cbd06dc4022569aed551dea64e1c7ef5896477	2026-07-22 23:44:34.000000000 +0000
++++ b/52d64e1cb08bce6a1357bcb498e63fe68274f0fd	2026-07-22 23:44:34.000000000 +0000
+@@ -6,9 +6,9 @@
+ git-annex-index.py: stream porcelain=v2 output instead of slurping it
+ 
+ -z was convenient (raw paths, no quoting to undo) but forces reading
+ the whole `git status` output into memory before processing a single
+-path. For directories with very large file counts that's a
+-non-starter -- ls_files() previously streamed line-by-line from git,
+-and that property needs to hold here too. Switch back to newline-
++path.  For directories with very large file counts that's a non-
++starter -- ls_files() previously streamed line-by-line from git,
++and that property needs to hold here too.  Switch back to newline-
+ delimited output with core.quotePath=true and restore the quote-
+ unescaping this tool already had for the old ls-files -t path.
