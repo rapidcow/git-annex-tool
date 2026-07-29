@@ -240,10 +240,31 @@ git annex-index \fB-f ./judge\fP <\fIpathspec\fP>...
 .SH BUGS
 .
 The temporary directory may not be cleaned up after an abrupt
-interruption (SIGINT).  It appears safe to simply \fBrm \-rf\fP
-the temporary directory, as long as all files are restored and
+interruption (SIGKILL, or a very fast SIGINT).  It appears safe
+to simply \fBrm \-rf\fP the temporary directory, as long as all
+files are restored and
 .IB tmpdir /o
 is empty.
+.
+.P
+If it is not empty, then it must be recovered by hand.  As an
+example, here is a quick Bourne shell one-liner I like to use:
+.
+.P
+.RS 4
+.EX
+for i in \fItmp\fP/i/*; do IFS=' ' read -r e f < "$i"; b=$(basename "$i"); mv \fItmp\fP/o/"$b$e" "$f"; done
+.EE
+.RE
+.
+.P
+You should replace
+.I tmp
+with the temporary directory passed to the
+.B -d
+option, if you passed one.  Consult your local
+.BR mv (1)
+manual page for any helpful options you wish to pass.
 .
 .P
 .I git-annex-index
