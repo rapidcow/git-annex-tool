@@ -302,8 +302,8 @@ def guess_extension(file):
         extension = mimetypes.guess_extension(filetype)
         if extension:
             # Prefer .ogg to .oga if the file was named so
-            # (Xipr.Org allows .ogg to be used for audio)
-            if extension == '.oga' and file.endswith('.ogg'):
+            # (Xiph.Org allows .ogg to be used for audio)
+            if extension == '.oga' and file.lower().endswith('.ogg'):
                 return '.ogg'
             return extension
     name = os.path.basename(file)
