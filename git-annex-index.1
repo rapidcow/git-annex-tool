@@ -280,5 +280,17 @@ discards information of the compression method as it
 currently does not know what to do with it.  I might
 consider teaching it sometime later.
 .
+.P
+Following an Anthropic Claude-guided rewrite to consult
+.BR git-status (1)
+for a list of files to consider,
+.I git-annex-index
+no longer reports error on pathspecs that do not match
+any paths.  It also appears to penalize the use case
+where an explicit list of files is passed instead of a
+directory, due to spawning a separate
+.BR git-status (1)
+process for each pathspec.
+.
 .SH SEE ALSO
 .BR git-annex-add (1)
