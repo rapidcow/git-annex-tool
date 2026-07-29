@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 echo >&2
 echo "****** enter git-annex-commit-editmsg ******" >&2
