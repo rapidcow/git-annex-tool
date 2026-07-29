@@ -268,22 +268,6 @@ manual page for any helpful options you wish to pass.
 .
 .P
 .I git-annex-index
-currently does not expect C strings from
-.BR git-ls-files (1),
-which means that trying to add any files with
-non-printable-ASCII printable file names causes
-all git operations to freak out.  The only solution
-as of now is to force
-.I core.quotePath
-to be false in your repository:
-.P
-.RS 4
-.EX
-git \fB-c core.quotePath=false\fP annex-index [\fIoptions\fP] \fIfiles\fP ...
-.EE
-.RE
-.P
-.I git-annex-index
 does not respect certain file extensions (e.g., XML turns
 into .xsl, DLL into .exe, .log into .txt). This is due to the
 .I mimetype
