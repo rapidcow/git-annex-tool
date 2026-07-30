@@ -1,0 +1,23 @@
+.\"
+.\" Today I'm writing BSD mdoc(7)!
+.\"
+.\" On arch linux it is installed as mandoc_mdoc.7.gz;
+.\" mdoc.7.gz is for some weird "Mono" compiler... >n>
+.\"
+.\" Anyways...
+.\"
+.\" Headers
+.Dd July 30, 2026
+.Dt GIT-ANNEX-HASH-OBJECT 1
+.\" Leave as default.
+.Os
+.Sh NAME
+.\" I think we don't actually have to quote despite spaces?
+.Nm git annex hash-object
+.Nd content-aware
+.Xr git-annex-calckey 1
+.Sh SYNOPSIS
+.Nm
+.Op Fl b Ar backend | Fl \-rekey
+.Op Fl \-batch Op Fl z
+.Ar file No ...

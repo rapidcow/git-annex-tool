@@ -1,6 +1,7 @@
 prog=	git-annex-about \
 	git-annex-commit \
 	git-annex-commit-editmsg \
+	git-annex-hash-object \
 	git-annex-index \
 	git-annex-ls-files \
 	git-annex-silent
@@ -10,7 +11,11 @@ mandir=	${prefix}/share/man
 
 all: ${prog} ${man1}
 
-.SUFFIXES: .py .sh
+.SUFFIXES: .pl .py .sh
+
+.pl:
+	cp $< $@
+	chmod +x $@
 
 .py:
 	cp $< $@
@@ -37,4 +42,7 @@ install: ${prog} ${man1}
 	install -m 755 -d ${mandir}/man1/
 	install -m 644 git-annex-index.1.gz ${mandir}/man1
 
-.PHONY: all clean install
+lint:
+	mandoc -T lint git-annex-hash-object.1
+
+.PHONY: all clean install lint
