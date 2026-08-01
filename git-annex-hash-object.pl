@@ -47,11 +47,11 @@ sub size_hash
 
 my %backend = ();
 $backend{'SHA256'} = sub {
-	my ($size, $hash) = size_hash(Digest::SHA->new(256), @_);
+	my ($size, $hash) = size_hash(Digest::SHA->new(256), $_[0]);
 	"SHA256-s${size}--${hash}";
 };
 $backend{'SHA256E'} = sub {
-	my ($size, $hash) = size_hash(Digest::SHA->new(256), @_);
+	my ($size, $hash) = size_hash(Digest::SHA->new(256), $_[0]);
 	my $tail = get_extension($_[0]);
 	"SHA256E-s${size}--${hash}${tail}";
 };
