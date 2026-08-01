@@ -24,7 +24,7 @@ GetOptions(
 ) or die $usage;
 
 my @files = @ARGV;
-($stdin or @files) or die "missing --batch or argv\n";
+($stdin or @files) or die "missing --batch and argv\n";
 ($stdin xor @files) or die "--batch mode and argv are mutually exclusive\n";
 
 (not $NULmode) or ($stdin) or die "-z is meaningless without --batch\n";
@@ -117,7 +117,7 @@ $backend{'SHA256E'} = sub {
 	"SHA256E-s${size}--${hash}${tail}";
 };
 
-! ( $rekey ) or die "--rekey not implemented.\n";  # TODO
+!( $rekey ) or die "--rekey not implemented.\n";  # TODO
 defined $backend or die "missing --backend\n";
 my $impl = $backend{$backend};
 $impl or die "backend not implemented: $backend\n";
