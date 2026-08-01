@@ -118,7 +118,7 @@ $backend{'SHA256E'} = sub {
 };
 
 ! ( $rekey ) or die "--rekey not implemented.\n";  # TODO
-defined $backend or die "missing backend\n";
+defined $backend or die "missing --backend\n";
 my $impl = $backend{$backend};
 $impl or die "backend not implemented: $backend\n";
 
