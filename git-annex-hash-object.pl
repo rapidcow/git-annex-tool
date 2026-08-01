@@ -135,7 +135,7 @@ my $mg = File::LibMagic->new( follow_symlinks => 1 );
 sub infer_extension
 {
 	my $type = &infer_mime_type;
-	$mimedb{$type} ? $mimedb{$type}->[0] : "";
+	$mimedb{$type} ? "." . $mimedb{$type}->[0] : "";
 }
 
 sub infer_mime_type
