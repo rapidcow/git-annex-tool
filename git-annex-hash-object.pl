@@ -5,8 +5,9 @@ use warnings;
 
 # SHA256E must be available, being the default backend
 use Digest::SHA;
-
+use Fcntl qw(SEEK_SET);
 use File::Basename;
+use File::Which;
 use Getopt::Long;
 use IPC::Open2;
 
@@ -14,10 +15,12 @@ my $prog = basename($0);
 my $usage = "$prog [-b backend | --rekey] [--batch [-z]] file ...\n";
 
 GetOptions(
-	'b=s' => \my $backend,
+	'b|backend=s' => \my $backend,
+	'f|filter=s' => \my $sniffr,
+	'm|mimedb=s' => \my $mimedb,
 	'rekey' => \my $rekey,
 	'batch' => \my $stdin,
-	'z' => \my $NULmode,
+	'0|z' => \my $NULmode,
 ) or die $usage;
 
 my @files = @ARGV;
@@ -25,6 +28,64 @@ my @files = @ARGV;
 ($stdin xor @files) or die "--batch mode and argv are mutually exclusive\n";
 
 (not $NULmode) or ($stdin) or die "-z is meaningless without --batch\n";
+
+my $sniffy;
+if (defined $sniffr) {
+	$sniffy = which($sniffr);
+	defined $sniffy or die "filter from -f not found: $sniffr\n";
+}
+elsif (exists $ENV{GIT_ANNEX_HASH_OBJECT_FILTER} and my
+	$sniffe = $ENV{GIT_ANNEX_HASH_OBJECT_FILTER} ne '')
+{
+	$sniffy = which($sniffe);
+	defined $sniffy or die "filter from env not found: $sniffe\n";
+}
+
+# MIME_TYPE => [ EXT0  EXT... ]
+my %mimedb;
+sub load_mimedb
+{
+	my ($fh) = @_;
+	while (<$fh>) {
+		next if /^\s+#/ or /^\s+$/;
+		my ($type, @exts) = split;
+		# To conveniently hint to caller whether
+		# the list is nonempty, store [] as undef.
+		$mimedb{$type} = @exts ? \@exts : undef;
+	}
+	eof($fh);
+}
+
+sub load_mimedb_from_spec {
+	my ($spec) = @_;
+	foreach my $db (split ':', $spec) {
+		# Pretty common for colon-separated lists like
+		# PATH to contain empty entries; just skip them.
+		next if not length $db;
+		if ($db eq '$') {
+			# *DATA is a file pointer to this script itself?!
+			# So trust that we are at the __DATA__ token, and
+			# restore that trust at the end....
+			my $pos = tell DATA;
+			load_mimedb(\*DATA) or die "load_mimedb: read DATA: $!\n";
+			seek DATA, $pos, SEEK_SET or die "load_mimedb: seek DATA: $!\n";
+		} else {
+			open my $fh or die "load_mimedb: open $db: $!\n";
+			load_mimedb($fh) and close $fh
+				or die "load_mimedb: read $db: $!\n";
+		}
+	}
+}
+
+if (defined $mimedb) {
+	load_mimedb_from_spec($mimedb);
+} elsif (exists $ENV{GIT_ANNEX_HASH_OBJECT_MIMEDB} and my
+	$env_db = $ENV{GIT_ANNEX_HASH_OBJECT_MIMEDB} ne '')
+{
+	load_mimedb_from_spec($env_db);
+} else {
+	load_mimedb_from_spec(q[$]);
+}
 
 sub size_hash
 {
@@ -55,6 +116,11 @@ $backend{'SHA256E'} = sub {
 	my $tail = get_extension($_[0]);
 	"SHA256E-s${size}--${hash}${tail}";
 };
+
+! ( $rekey ) or die "--rekey not implemented.\n";  # TODO
+defined $backend or die "missing backend\n";
+my $impl = $backend{$backend};
+$impl or die "backend not implemented: $backend\n";
 
 __DATA__
 ### /etc/mime.types
