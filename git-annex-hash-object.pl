@@ -26,6 +26,25 @@ my @files = @ARGV;
 
 (not $NULmode) or ($stdin) or die "-z is meaningless without --batch\n";
 
+sub size_hash
+{
+	my ($cls, $file) = @_;
+	open my $fh, '<', $file or die "size_hash: open $file: $!\n";
+	binmode($fh);
+
+	my $size = 0;
+	my $dgst = $cls->new();
+
+	local $/ = \8192;
+	while (my $cnk = <$fh>) {
+		last unless my $len = length($cnk);
+		$dgst->add($cnk);
+		$size += $len;
+	}
+	eof($fh) and close $fh or die "size_hash: read $file: $!\n";
+	($dgst->hexdigest, $size);
+}
+
 my %backend = ();
 $backend{'SHA256'} = sub {
 	my ($size, $hash) = size_hash(Digest::SHA->new(256), @_);
