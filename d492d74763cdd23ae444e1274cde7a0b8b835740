@@ -1,0 +1,31 @@
+an exemplary case where the previous patch was NOT applied
+
+$ git revert --no-edit @~1 >/dev/null 2>&1
+$ git diff master -- git-annex-hash-object.pl
+diff --git a/git-annex-hash-object.pl b/git-annex-hash-object.pl
+index 6ee857b..beed2b2 100644
+--- a/git-annex-hash-object.pl
++++ b/git-annex-hash-object.pl
+@@ -99,9 +99,9 @@ sub size_hash
+ 	my $dgst = $cls->new();
+ 
+ 	local $/ = \8192;
+-	while (my $s = <$fh>) {
+-		my $len = length($s);
+-		$dgst->add($s);
++	while (<$fh>) {
++		my $len = length;
++		$dgst->add($_);
+ 		$size += $len;
+ 	}
+ 	eof($fh) and close $fh or die "size_hash: read $file: $!\n";
+$ 
+Use of uninitialized value $file in open at git-annex-hash-object.pl line 144.
+Use of uninitialized value $file in concatenation (.) or string at git-annex-hash-object.pl line 144.
+infer_mime_type: open : No such file or directory
+
+$ git checkout master >/dev/null 2>&1
+$ perl git-annex-hash-object.pl -b SHA256E git-annex-hash-object.pl
+SHA256E-s79235--c3e5bbb132d0f78a0374117bf97c8a30df3f38b5f6c057d808084b207d487b54
+
+so it's now better yeah :)
