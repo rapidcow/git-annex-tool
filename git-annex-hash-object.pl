@@ -7,7 +7,8 @@ use warnings;
 use Digest::SHA;
 use Fcntl qw(SEEK_SET);
 use File::Basename;
-use File::Which;
+use File::LibMagic;  # CPAN
+use File::Which;     # CPAN
 use Getopt::Long;
 use IPC::Open2;
 
