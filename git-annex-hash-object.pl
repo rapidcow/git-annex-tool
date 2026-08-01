@@ -14,6 +14,7 @@ use IPC::Open2;
 
 my $prog = basename($0);
 my $usage = "$prog [-b backend | --rekey] [--batch [-z]] file ...\n";
+my $status = 0;
 
 GetOptions(
 	'b|backend=s' => \my $backend,
@@ -107,21 +108,76 @@ sub size_hash
 	($size, $dgst->hexdigest);
 }
 
-my %backend = ();
+my %backend = (
+# We must use something to differentiate
+# errors from an actual empty inference.
+	E => sub { "E" . &infer_extension },
+# For debugging... (or hacking, idk?)
+	T => \&infer_mime_type,
+);
+# Be careful that $_[0] is an alias of $_.
 $backend{'SHA256'} = sub {
 	my ($size, $hash) = size_hash(Digest::SHA->new(256), $_[0]);
 	"SHA256-s${size}--${hash}";
 };
 $backend{'SHA256E'} = sub {
 	my ($size, $hash) = size_hash(Digest::SHA->new(256), $_[0]);
-	my $tail = get_extension($_[0]);
+	my $tail = infer_extension($_[0]);
 	"SHA256E-s${size}--${hash}${tail}";
 };
 
 !( $rekey ) or die "--rekey not implemented.\n";  # TODO
 defined $backend or die "missing --backend\n";
-my $impl = $backend{$backend};
-$impl or die "backend not implemented: $backend\n";
+my $cb = $backend{$backend};
+$cb or die "backend not implemented: $backend\n";
+
+my $mg = File::LibMagic->new( follow_symlinks => 1 );
+sub infer_extension
+{
+	my $type = &infer_mime_type;
+	$mimedb{$type} ? $mimedb{$type}->[0] : "";
+}
+
+sub infer_mime_type
+{
+	my ($file) = @_;
+	open my $fh, '<', $file or die "infer_mime_type: open $file: $!\n";
+	binmode($fh);
+
+{
+	# Special case: an empty file is (mistakenly?)
+	# regarded as a read error by info_from_handle.
+	local $/ = \1;
+	unless (defined <$fh>) {
+		eof($fh) or die "infer_mime_type: read $file: $!\n";
+		close $fh;
+		return "application/x-empty";
+	}
+	seek $fh, 0, SEEK_SET;
+}
+
+	my $info = $mg->info_from_handle($fh);
+	my $type = $info->{mime_type};
+	close $fh;
+
+	$type;
+}
+
+@files or die "--stdin not implemented\n";
+if (@files) {
+	foreach (@files) {
+		my $type = eval { $cb->($_) };
+		if (defined $type) {
+			print "$type$/";
+		} else {
+			print "$/";
+			print STDERR $@;
+			$status = 255;
+		}
+	}
+}
+
+exit $status;
 
 __DATA__
 ### /etc/mime.types
