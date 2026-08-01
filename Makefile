@@ -36,6 +36,7 @@ install: ${prog} ${man1}
 	install -m 755 git-annex-about ${prefix}/bin/
 	install -m 755 git-annex-commit ${prefix}/bin/
 	install -m 755 git-annex-commit-editmsg ${prefix}/bin/
+	install -m 755 git-annex-hash-object ${prefix}/bin/
 	install -m 755 git-annex-index ${prefix}/bin/
 	install -m 755 git-annex-ls-files ${prefix}/bin/
 	install -m 755 git-annex-silent ${prefix}/bin/
