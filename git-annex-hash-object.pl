@@ -98,13 +98,13 @@ sub size_hash
 	my $dgst = $cls->new();
 
 	local $/ = \8192;
-	while (my $cnk = <$fh>) {
-		last unless my $len = length($cnk);
-		$dgst->add($cnk);
+	while (<$fh>) {
+		my $len = length;
+		$dgst->add($_);
 		$size += $len;
 	}
 	eof($fh) and close $fh or die "size_hash: read $file: $!\n";
-	($dgst->hexdigest, $size);
+	($size, $dgst->hexdigest);
 }
 
 my %backend = ();
