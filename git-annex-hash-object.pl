@@ -98,9 +98,9 @@ sub size_hash
 	my $dgst = $cls->new();
 
 	local $/ = \8192;
-	while (<$fh>) {
-		my $len = length;
-		$dgst->add($_);
+	while (my $s = <$fh>) {
+		my $len = length($s);
+		$dgst->add($s);
 		$size += $len;
 	}
 	eof($fh) and close $fh or die "size_hash: read $file: $!\n";
