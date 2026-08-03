@@ -176,7 +176,11 @@ sub infer_mime_type
 }
 
 @files or die "--stdin not implemented\n";
-$| = $flush;
+if (defined $flush) {
+	$| = $flush;
+} else {
+	$| = !( @files );
+}
 if (@files) {
 	foreach (@files) {
 		my $type = eval { $cb->($_) };
