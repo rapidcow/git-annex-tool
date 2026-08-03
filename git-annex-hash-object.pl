@@ -13,19 +13,29 @@ use Getopt::Long;
 use IPC::Open2;
 
 my $prog = basename($0);
-my $usage = "$prog [-b backend | --rekey] [--batch [-z]] file ...\n";
+my $usage = (
+	"$prog [-b backend | --rekey] "
+	. "[-f | --filter prog] "
+	. "[-m | --mimedb spec] "
+	. "[--batch [-z]] "
+	. "[-qu] file ...\n"
+);
 my $status = 0;
 
 GetOptions(
-	'b|backend=s' => \my $backend,
+	'h|help' => \my $dohelp,
+	'b|backend=s' => \my $backend, 'rekey' => \my $rekey,
 	'f|filter=s' => \my $sniffr,
 	'm|mimedb=s' => \my $mimedb,
-	'rekey' => \my $rekey,
-	'batch' => \my $stdin,
-	'0|z' => \my $NULmode,
+	'batch' => \my $stdin, '0|z' => \my $NULmode,
 	'q|quiet' => \my $silent,
 	'u|unbuffered' => \my $flush,
 ) or die $usage;
+
+if ($dohelp) {
+	print $usage;
+	exit $status;
+}
 
 my @files = @ARGV;
 ($stdin or @files) or die "missing --batch and argv\n";
