@@ -6,3 +6,5 @@ git-annex-index
 git-annex-ls-files
 git-annex-silent
 *.gz
+__pycache__/
+*.py[cod]
