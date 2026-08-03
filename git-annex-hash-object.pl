@@ -23,6 +23,8 @@ GetOptions(
 	'rekey' => \my $rekey,
 	'batch' => \my $stdin,
 	'0|z' => \my $NULmode,
+	'q|quiet' => \my $silent,
+	'u|unbuffered' => \my $flush,
 ) or die $usage;
 
 my @files = @ARGV;
@@ -164,6 +166,7 @@ sub infer_mime_type
 }
 
 @files or die "--stdin not implemented\n";
+$| = $flush;
 if (@files) {
 	foreach (@files) {
 		my $type = eval { $cb->($_) };
@@ -171,7 +174,7 @@ if (@files) {
 			print "$type$/";
 		} else {
 			print "$/";
-			print STDERR $@;
+			print STDERR $@ unless $silent;
 			$status = 255;
 		}
 	}
