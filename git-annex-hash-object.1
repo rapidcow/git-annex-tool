@@ -13,11 +13,25 @@
 .Os
 .Sh NAME
 .\" I think we don't actually have to quote despite spaces?
-.Nm git annex hash-object
+.Nm git-annex-hash-object
 .Nd content-aware
 .Xr git-annex-calckey 1
 .Sh SYNOPSIS
 .Nm
 .Op Fl b Ar backend | Fl \-rekey
 .Op Fl \-batch Op Fl z
+.Op Fl m | Fl \-mimedb Ar spec
+.Op Fl qu
 .Ar file No ...
+.Sh DESCRIPTION
+.Nm
+is a content-aware reimplementation of
+.Xr git-annex-calckey 1 .
+.Sh ENVIRONMENT
+.Ev GIT_ANNEX_HASH_OBJECT_MIMEDB
+.Pp
+.Ev GIT_ANNEX_HASH_OBJECT_FILTER
+.Pp
+.Sh SEE ALSO
+.Xr git-annex-index-v2 1 ,
+.Xr git-annex-directoryimport 1
