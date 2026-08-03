@@ -16,7 +16,7 @@ my $prog = basename($0);
 my $usage = (
 	"$prog [-b backend | --rekey] "
 	. "[-f | --filter prog] "
-	. "[-m | --mimedb spec] "
+	. "[-m | --mimedb path] "
 	. "[--batch [-z]] "
 	. "[-qu] file ...\n"
 );
