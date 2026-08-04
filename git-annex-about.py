@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+
 import argparse
+import fractions
 import json
 import subprocess
 import sys
 import re
+
+# uuid.log timestamp may be fractional or integral.
+TIMESTAMP_REGEXP = re.compile(r'timestamp=([0-9]+(?:[.][0-9]+)?)s\z')
 
 class GitAnnexError(ValueError):
     def __init__(self, messages):
@@ -37,8 +42,14 @@ def about(*, show_all=False):
             ['git', 'show', 'git-annex:uuid.log'], text=True
         ).splitlines():
         uuid, *parts, timestamp = line.split(' ')
+        result = TIMESTAMP_REGEXP.match(timestamp)
+        if not result:
+            print("WARNING: invalid timestamp: %r" % timestamp, file=sys.stderr)
+            continue
+        timeval = fractions.Fraction(result.group(1))
         name = ' '.join(parts)
-        uuid_lines.append((uuid, name, timestamp))
+        uuid_lines.append((uuid, name, timeval))
+    uuid_lines.sort(key=lambda ln: ln[2], reverse=True)
     git_remotes = subprocess.check_output(
         ['git', 'remote'], text=True).splitlines()
     git_remote_config = dict(
@@ -98,8 +109,6 @@ def about(*, show_all=False):
     here[0]['enabled'] = True
     nothere.sort(key=lambda r: r['uuid'])
     return here + nothere
-
-_desc_pattern = re.compile('(.*)(?: ?[(.*?)])?')
 
 if __name__ == '__main__':
     sys.exit(main())
