@@ -397,7 +397,7 @@ print STDERR Dumper \%tree;
 # We are done, so children are expected to die
 $SIG{CHLD} = "IGNORE";
 
-close $hi if $hi; close $ho if $ho; waitpid $hd, 0 if $ho;
-close $wi if $wi; close $wo if $wo; waitpid $wd, 0 if $wo;
-close $si if $si; close $so if $so; waitpid $sd, 0 if $so;
+close $hi if $hi; close $ho if $ho; waitpid $hd, 0 if $hd;
+close $wi if $wi; close $wo if $wo; waitpid $wd, 0 if $wd;
+close $si if $si; close $so if $so; waitpid $sd, 0 if $sd;
 undef $tmp;
