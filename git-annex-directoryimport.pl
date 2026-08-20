@@ -297,6 +297,7 @@ sub import_file
 	}
 
 	$key = file_hash($fb);
+	print "$key\t$path\n";
 
 	{
 		my @link;
@@ -391,7 +392,7 @@ if (@path) {
 	}
 }
 
-print Dumper \%tree;
+print STDERR Dumper \%tree;
 
 # We are done, so children are expected to die
 $SIG{CHLD} = "IGNORE";
