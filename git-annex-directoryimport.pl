@@ -5,7 +5,7 @@ use warnings;
 
 use Data::Dumper; # DEBUG :P
 
-use Digest::MD5;  # dirhashmixed
+use Digest::MD5;  # hashdirmixed
 use File::Basename;
 use File::Temp qw(tempdir);
 use File::Spec;
@@ -313,7 +313,7 @@ sub import_file
 		my @link;
 		push @link, ('..') x ( pplen("$topath/") + pplen($key) );
 		push @link, split '/', '.git/annex/objects';
-		push @link, dirhashmixed($key), $key;
+		push @link, hashdirmixed($key), $key;
 		$link = join '/', @link;
 	}
 
@@ -331,7 +331,7 @@ sub import_file
 
 my @alphabet = split //, "0123456789zqjxkmvwgpfZQJXKMVWGPF";
 
-sub dirhashmixed
+sub hashdirmixed
 {
 	my ($key) = @_;
 	my ($digest, $word, @digits);
