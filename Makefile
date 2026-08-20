@@ -1,6 +1,7 @@
 prog=	git-annex-about \
 	git-annex-commit \
 	git-annex-commit-editmsg \
+	git-annex-directoryimport \
 	git-annex-hash-object \
 	git-annex-index \
 	git-annex-ls-files \
@@ -36,6 +37,7 @@ install: ${prog} ${man1}
 	install -m 755 git-annex-about ${prefix}/bin/
 	install -m 755 git-annex-commit ${prefix}/bin/
 	install -m 755 git-annex-commit-editmsg ${prefix}/bin/
+	install -m 755 git-annex-directoryimport ${prefix}/bin/
 	install -m 755 git-annex-hash-object ${prefix}/bin/
 	install -m 755 git-annex-index ${prefix}/bin/
 	install -m 755 git-annex-ls-files ${prefix}/bin/
