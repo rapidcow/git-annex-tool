@@ -219,7 +219,11 @@ sub sane_unix_path
 	my (undef, $dir, $file) = File::Spec->splitpath($fb);
 	my @path = File::Spec->splitdir($dir);
 	push @path, $file;
-	# Empty path components might be legit though.
+	# Empty path components might be legit though;
+	# this happens for Unix directories, which can and
+	# *will* end in a "/" when produced by splitpath,
+	# that is effectively a trailing segment with an
+	# empty component.
 	@path = grep { length } @path;
 	# Invalidate funny names
 	any { $_ =~ m([\0\/]) || $nono{$_} } @path and return;
