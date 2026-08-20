@@ -256,24 +256,32 @@ sub set_path
 	my ($mode, $path, $blob) = @_;
 	my @path = split '/', $path;
 	my $tree = \%tree;
+	my $name;
 
 	foreach my $i (0 .. $#path-1) {
-		my $name = $path[$i];
+		$name = $path[$i];
 		unless (exists $tree->{$name}) {
 			$tree->{$name} = {};
 		}
 		unless (ref($tree->{$name}) eq 'HASH') {
 			my $inpath = join '/', @path[0 .. $i];
 			warn "warning: mode change at interior node ",
-				"\`$inpath': was ", $tree->{$name}->[0];
+				"\`$inpath': ", $tree->{$name}->[0],
+				" -> directory\n";
 			$tree->{$name} = {};
 		}
 		$tree = $tree->{$name};
 	}
-	if (exists $tree->{$path[$#path]}) {
-		warn "warning: mode change at leaf node \`$path': ",
-			$tree->{$path[$#path]}->[0], " -> ", $mode, "\n"
-		if $tree->{$path[$#path]}->[0] != $mode;
+
+	$name = $path[$#path];
+	if (exists $tree->{$name}) {
+		if (ref($tree->{$name}) eq 'HASH') {
+			warn "warning: mode change at leaf node ",
+				"\`$path': directory -> $mode\n";
+		} elsif ($tree->{$name}->[0] != $mode) {
+			warn "warning: mode change at leaf node \`$path': ",
+				$tree->{$name}->[0], " -> $mode\n";
+		}
 	} $tree->{$path[$#path]} = [ $mode, $blob ];
 }
 
