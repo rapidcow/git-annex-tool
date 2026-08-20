@@ -243,7 +243,7 @@ sub get_path
 	my @path = split '/', $path;
 	my $tree = \%tree;
 
-	foreach my $name (@path[1 .. $#path-1]) {
+	foreach my $name (@path[0 .. $#path-1]) {
 		$tree = exists $tree->{$name} ? $tree->{$name} : return;
 	}
 	$tree->{$path[$#path]};
@@ -255,7 +255,7 @@ sub set_path
 	my @path = split '/', $path;
 	my $tree = \%tree;
 
-	foreach my $name (@path[1 .. $#path-1]) {
+	foreach my $name (@path[0 .. $#path-1]) {
 		$tree = exists $tree->{$name}
 			? $tree->{$name}
 			: ($tree->{$name} = {});
