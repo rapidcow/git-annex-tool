@@ -292,7 +292,6 @@ sub import_file
 	}
 
 	my $path = sane_unix_path($fb);
-	print Dumper $path;
 	unless (defined $path) {
 		warn "import_file: \`$fb': not representable as a sane Unix path\n";
 	}
