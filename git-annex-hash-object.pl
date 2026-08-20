@@ -14,7 +14,7 @@ use IPC::Open2;
 
 my $prog = basename($0);
 my $usage = (
-	"$prog [-b backend | --rekey] "
+	"usage: $prog [-b backend | --rekey] "
 	. "[-f | --filter prog] "
 	. "[-m | --mimedb path] "
 	. "[--batch [-z]] "
@@ -201,7 +201,6 @@ sub unquote
 	/eg;
 }
 
-$NULmode and die "-z not implemented\n";
 if (defined $flush) {
 	$| = $flush;
 } else {
@@ -219,9 +218,10 @@ if (@files) {
 		}
 	}
 } else {
+	$/ = "\0" if $NULmode;
 	while (<STDIN>) {
 		chomp;
-		unquote if /^"/;
+		unquote if /^"/ && !$NULmode;
 		my $type = eval { $cb->($_) };
 		if (defined $type) {
 			print "$type$/";
