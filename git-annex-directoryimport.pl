@@ -305,7 +305,7 @@ sub import_file
 
 	write_key($link);
 	setpresentkey($key) unless $nono;
-	set_path(OS_IFLNK, "$topath/$path", $link);
+	set_path(OS_IFLNK, $path, $link);
 
 	1;
 }
