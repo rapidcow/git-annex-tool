@@ -118,7 +118,7 @@ push @hash_ob_argv, '--rekey'                if defined $rekey;
 my $tmp = tempdir( CLEANUP => 1 );
 my $hd = open2 my $hi, my $ho, 'git', -C => $root,
 	'annex-hash-object', qw(-u --batch -z), @hash_ob_argv;
-my $wd = open2 my $wi, my $wo, qw(git hash-object -w --stdin-paths --no-filters);
+my $wd = open2 my $wi, my $wo, qw(git hash-object --stdin-paths --no-filters), ('-w') x !$nono;
 my $sd = open2 my $si, my $so, qw(git annex setpresentkey --batch) unless $nono;
 
 $SIG{CHLD} = sub {
@@ -265,7 +265,7 @@ sub set_path
 
 sub import_file
 {
-	my ($fb, $fn, $key, $link);
+	my ($fb, $fn, $key, $link, $oid);
 
 	($fb) = @_;
 	if (File::Spec->file_name_is_absolute($fb)) {
@@ -303,9 +303,9 @@ sub import_file
 		$link = join '/', @link;
 	}
 
-	write_key($link);
+	$oid = write_key($link);
 	setpresentkey($key) unless $nono;
-	set_path(OS_IFLNK, $path, $link);
+	set_path(OS_IFLNK, $path, $oid);
 
 	1;
 }
