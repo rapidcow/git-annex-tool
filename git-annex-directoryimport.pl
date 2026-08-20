@@ -244,7 +244,9 @@ sub get_path
 	my $tree = \%tree;
 
 	foreach my $name (@path[0 .. $#path-1]) {
-		$tree = exists $tree->{$name} ? $tree->{$name} : return;
+		return unless exists $tree->{$name};
+		return unless ref($tree->{$name}) eq 'HASH';
+		$tree = $tree->{$name};
 	}
 	$tree->{$path[$#path]};
 }
@@ -255,13 +257,21 @@ sub set_path
 	my @path = split '/', $path;
 	my $tree = \%tree;
 
-	foreach my $name (@path[0 .. $#path-1]) {
-		$tree = exists $tree->{$name}
-			? $tree->{$name}
-			: ($tree->{$name} = {});
+	foreach my $i (0 .. $#path-1) {
+		my $name = $path[$i];
+		unless (exists $tree->{$name}) {
+			$tree->{$name} = {};
+		}
+		unless (ref($tree->{$name}) eq 'HASH') {
+			my $inpath = join '/', @path[0 .. $i];
+			warn "warning: mode change at interior node ",
+				"\`$inpath': was ", $tree->{$name}->[0];
+			$tree->{$name} = {};
+		}
+		$tree = $tree->{$name};
 	}
 	if (exists $tree->{$path[$#path]}) {
-		warn "warning: mode change at \`$path': ",
+		warn "warning: mode change at leaf node \`$path': ",
 			$tree->{$path[$#path]}->[0], " -> ", $mode, "\n"
 		if $tree->{$path[$#path]}->[0] != $mode;
 	} $tree->{$path[$#path]} = [ $mode, $blob ];
