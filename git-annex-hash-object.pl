@@ -175,7 +175,33 @@ sub infer_mime_type
 	$type;
 }
 
-@files or die "--stdin not implemented\n";
+my %unesc = (
+	"\\a" => "\a",
+	"\\b" => "\b",
+	"\\t" => "\t",
+	"\\n" => "\n",
+	"\\f" => "\f",
+	"\\r" => "\r",
+	"\\e" => "\e",
+);
+
+sub unquote
+{
+	s/^"//;
+	s/"$//;
+	s/\\(["\\abtnrfe]|[0-7]{1,3})/
+		my $grp = $1;
+		if ($unesc{$&}) {
+			$unesc{$&};
+		} elsif ($grp =~ m{^[0-7]}) {
+			chr (oct $grp);
+		} else {
+			$grp;
+		}
+	/eg;
+}
+
+$NULmode and die "-z not implemented\n";
 if (defined $flush) {
 	$| = $flush;
 } else {
@@ -187,9 +213,22 @@ if (@files) {
 		if (defined $type) {
 			print "$type$/";
 		} else {
-			print "$/";
 			print STDERR $@ unless $silent;
-			$status = 255;
+			print "$/";
+			$status = 1;
+		}
+	}
+} else {
+	while (<STDIN>) {
+		chomp;
+		unquote if /^"/;
+		my $type = eval { $cb->($_) };
+		if (defined $type) {
+			print "$type$/";
+		} else {
+			print STDERR $@ unless $silent;
+			print "$/";
+			$status = 1;
 		}
 	}
 }
