@@ -9,7 +9,7 @@ import sys
 import re
 
 # uuid.log timestamp may be fractional or integral.
-TIMESTAMP_REGEXP = re.compile(r'timestamp=([0-9]+(?:[.][0-9]+)?)s\z')
+TIMESTAMP_REGEXP = re.compile(r'timestamp=([0-9]+(?:[.][0-9]+)?)s\Z')
 
 class GitAnnexError(ValueError):
     def __init__(self, messages):
