@@ -113,7 +113,7 @@ $topath =~ s/\/$//;
 	sub EMPTY
 	{
 		unless (defined $null) {
-			my $null = `git hash-object -t tree --stdin </dev/null`;
+			$null = `git hash-object -t tree --stdin </dev/null`;
 			defined $null or die "git hash-object -t tree --stdin </dev/null: $!\n";
 			chomp $null;
 		}
