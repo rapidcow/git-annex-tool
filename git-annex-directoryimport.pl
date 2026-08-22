@@ -561,7 +561,7 @@ sub set_tree_by_path
 		my ($mode, $type, $oid);
 		if (ref($tv) eq 'ARRAY') {
 			($mode, $type, $oid) = @$tv;
-		} elsif (ref($tv eq 'HASH') and useful($tv)) {
+		} elsif (ref($tv) eq 'HASH' and useful($tv)) {
 			$mode = OS_IFDIR;
 			$type = 'tree';
 			$oid = set_tree_by_path($tk, $tv);
