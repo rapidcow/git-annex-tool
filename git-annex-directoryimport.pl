@@ -309,10 +309,17 @@ sub set_by_path
 	if (all { defined } $mode, $type, $oid) {
 		$tree->{$path[$#path]} = [ $mode, $type, $oid ];
 	} else {
+		#
 		# pretty low-level operation; it doesn't
 		# prune parent directories when they become
 		# empty indirectly after this deletion.
-		delete $tree->{$path[$#path]};
+		#
+		# Also, since we are not the ultimate wire
+		# format (and also in that we will be later
+		# used to represent deltas), we are allowed
+		# to be impure with the types here.
+		#
+		$tree->{$path[$#path]} = undef;
 	}
 }
 
@@ -480,6 +487,21 @@ $SIG{CHLD} = sub {
 	}
 };
 
+#
+# Normally git does this thing that collapses empty trees.
+# Today i will be a good player and help with the same!
+#
+sub useful {
+	foreach my $tv (values %{$_[0]}) {
+		if (ref($tv) eq 'HASH') {
+			return 1 if useful($tv);
+		} else {
+			return 1 if defined $tv;
+		}
+	}
+	0;  # useless
+}
+
 sub hash_tree
 {
 	local ($., $/);
@@ -491,12 +513,13 @@ sub hash_tree
 		if (ref($tv) eq 'ARRAY') {
 			($mode, $type, $oid) = @$tv;
 			push @line, "$mode $type $oid\t$tk";
-		} else {
+		} elsif (ref($tv) eq 'HASH' and useful($tv)) {
 			$mode = OS_IFDIR;
 			$type = 'tree';
 			$oid = hash_tree($tv);
 			push @line, "$mode $type $oid\t$tk";
 		}
+		# undef entries ignored
 	}
 
 	$/ = "\0";
@@ -538,10 +561,12 @@ sub set_tree_by_path
 		my ($mode, $type, $oid);
 		if (ref($tv) eq 'ARRAY') {
 			($mode, $type, $oid) = @$tv;
-		} elsif (defined $tv) {
+		} elsif (ref($tv eq 'HASH') and useful($tv)) {
 			$mode = OS_IFDIR;
 			$type = 'tree';
 			$oid = set_tree_by_path($tk, $tv);
+		} else {
+			next;
 		}
 		push @line, "$mode $type $oid\t$tk";
 	}
