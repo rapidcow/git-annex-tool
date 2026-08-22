@@ -134,6 +134,7 @@ my $sd = open2 my ($si, $so), qw(git
 	annex setpresentkey --batch) unless $nono;
 
 $SIG{CHLD} = sub {
+	warn "warning: SIGCHLD received\n";
 	while ((my $child = waitpid(-1, WNOHANG)) > 0) {
 		my $proc = $child == $hd ? "git-annex-hash-object"
 			: $child == $wd ? "git hash-object"
@@ -418,10 +419,10 @@ if (@path) {
 # Done with this phase.
 $SIG{CHLD} = "IGNORE";
 
-close $hi; close $ho; waitpid $hd, 0;
-close $wi; close $wo; waitpid $wd, 0;
+close $hi; close $ho; waitpid $hd, 0;#print "Wait h $hd ok\n";
+close $wi; close $wo; waitpid $wd, 0;#print "Wait w $wd ok\n";
 unless ($nono) {
-	close $si; close $so; waitpid $sd, 0;
+	close $si; close $so; waitpid $sd, 0;#print "Wait s $sd ok\n";
 }
 undef $tmp;
 
@@ -430,6 +431,7 @@ exit if $nono;
 my $md = open2 my ($mi, $mo), qw(git mktree --batch -z);
 
 $SIG{CHLD} = sub {
+	warn "warning: SIGCHLD received\n";
 	my $bad;
 	while ((my $child = waitpid(-1, WNOHANG)) > 0) {
 		my $proc = $child == $md ? "git mktree" : next;
@@ -469,6 +471,7 @@ sub hash_tree
 	}
 	print $mo $/ or die "write line \`': $!\n";
 	
+	$/ = "\n";
 	$toid = <$mi>;
 	defined $toid or die "read tree ID: @{[eof($mi) ? 'EOF' : qq($!)]}\n";
 	chomp $toid;
@@ -516,27 +519,27 @@ sub set_tree_by_path
 	$/ = "\0";
 	while (<$ls>) {
 		chomp;
-		my ($info, $name) = split /\t/, 2;
+		my ($info, $name) = split /\t/, $_, 2;
 		unless (exists $edit->{$name}) {
 			push @line, "$info\t$name";
 		}
 	}
 
 	unless ($! = 0, close $ls) {
-		my $why = $! ? "due to error: $!\n"
+		my $why = $! ? "due to error: $!"
 			: $? & 127 ? "with signal @{[$? & 127]}"
 			: "with code @{[$? >> 8]}";
-		print STDERR "[ls-tree -z exited $why]\n";
+		die "ls-tree -z exited $why\n";
 	}
 
 	# Same stuff
 
-	$/ = "\0";
 	foreach (@line) {
 		print $mo "$_$/" or die "write line \`$_': $!\n";
 	}
 	print $mo $/ or die "write line \`': $!\n";
-	
+
+	$/ = "\0";
 	$toid = <$mi>;
 	defined $toid or die "read tree ID: @{[eof($mi) ? 'EOF' : qq<$!>]}\n";
 	chomp $toid;
