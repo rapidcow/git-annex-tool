@@ -467,13 +467,10 @@ sub hash_tree
 	}
 
 	$/ = "\0";
-	foreach (@line) {
-		print $mo "$_$/" or die "write line \`$_': $!\n";
-	}
+	print $mo map { "$_$/" } @line and print $mo $/
+		or die "write line \`': $!\n";
 
 	$/ = "\n";
-	print $mo $/ or die "write line \`': $!\n";
-
 	$toid = <$mi>;
 	defined $toid or die "read tree ID: @{[eof($mi) ? 'EOF' : qq($!)]}\n";
 	chomp $toid;
