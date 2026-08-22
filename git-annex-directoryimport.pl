@@ -33,7 +33,7 @@ sub OS_ISDIR
 	# We are only certainly dealing with the wire format
 	# of file modes, so interpret the digits as octal first.
 	#
-	oct($_[0]) & S_IFMT == oct(OS_IFDIR) & S_IFMT;
+	(oct($_[0]) & S_IFMT) == (oct(OS_IFDIR) & S_IFMT);
 }
 
 my $prog = basename($0);
