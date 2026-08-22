@@ -48,4 +48,7 @@ install: ${prog} ${man1}
 lint:
 	mandoc -T lint git-annex-hash-object.1
 
-.PHONY: all clean install lint
+termux-fix-shebang:
+	termux-fix-shebang ${prog}
+
+.PHONY: all clean install lint termux-fix-shebang
