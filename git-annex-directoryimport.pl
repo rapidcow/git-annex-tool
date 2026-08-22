@@ -402,7 +402,7 @@ sub import_file
 		my @link;
 		push @link, ('..') x pplen("$topath/$key");
 		push @link, split '/', '.git/annex/objects';
-		push @link, hashdirmixed($key), $key;
+		push @link, hashdirmixed($key), $key, $key;
 		$link = join '/', @link;
 	}
 
