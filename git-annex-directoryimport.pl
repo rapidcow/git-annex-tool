@@ -79,7 +79,7 @@ my $JOUR_ROOT = File::Spec->catfile($GIT_DIR, "annex", "journal");
 # each journal read-modify-write critical section (see
 # write_maplog_entry() below) flocks it just for its own duration.
 #
-open my $JOUR_LOCKFH, '>>', $JOUR_LOCK or die "open $JOUR_LOCK: $!\n";
+open my $jour_lock, '>>', $JOUR_LOCK or die "open $JOUR_LOCK: $!\n";
 
 my $myid = `git config annex.uuid`;
 defined $myid and length $myid or die "missing annex.uuid\n";
@@ -377,7 +377,7 @@ sub journal_mangle
 # fresh line + write back, for the journal file corresponding to
 # branch-relative path $relpath (e.g. "export.log" or
 # "<h1>/<h2>/<key>.log.cid").  Locking is scoped to just this
-# read-modify-write; see the note by $JOUR_LOCKFH above for why.
+# read-modify-write; see the note by $jour_lock above for why.
 #
 # Returns the clock actually used (which the caller may need again,
 # e.g. export.log's $witness is reused for nothing else currently, but
@@ -391,7 +391,7 @@ sub write_maplog_entry
 	my $jourfile = File::Spec->catfile($JOUR_ROOT, journal_mangle($relpath));
 	my (@lines, %jour);
 
-	flock $JOUR_LOCKFH, LOCK_EX or die "flock LOCK_EX: $!\n";
+	flock $jour_lock, LOCK_EX or die "flock LOCK_EX: $!\n";
 
 	if (-f $jourfile) {
 		open my $jf, '<', $jourfile
@@ -423,11 +423,11 @@ sub write_maplog_entry
 	unless ($ok) {
 		my $err = $@;
 		unlink $tmpfile;
-		flock $JOUR_LOCKFH, LOCK_UN;
+		flock $jour_lock, LOCK_UN;
 		die $err;
 	}
 
-	flock $JOUR_LOCKFH, LOCK_UN;
+	flock $jour_lock, LOCK_UN;
 	$witness;
 }
 }
@@ -1016,7 +1016,7 @@ if (system qw(git update-ref), 'refs/heads/git-annex', $myannex, $annex) {
 # this is now just a call into the shared MapLog journal machinery
 # (see write_maplog_entry() and friends, defined earlier), which
 # locks/unlocks only around this one read-modify-write instead of
-# holding $JOUR_LOCKFH for the whole script run.
+# holding $jour_lock for the whole script run.
 #
 my $ouid = "$myid:$urid";
 write_maplog_entry("export.log", $ouid, $etree, $witness);
