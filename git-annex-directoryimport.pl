@@ -608,7 +608,8 @@ $myannex = commit (
 	"refs/remotes/$remote/git-annex",
 	$myannex,
 	"undo graft\n", set_tree (
-		$myannex, "export.tree" => undef,
+		$myannex,
+		"export.tree" => undef,
 	)
 );
 
@@ -689,7 +690,8 @@ if (length $branch) {
 		"refs/heads/$remote/$branch",
 		$orig,
 		"Import tree $urid to $topath\n", set_tree (
-			$orig, $topath => [ OS_IFDIR, 'tree', $etree ],
+			$orig,
+			$topath => [ OS_IFDIR, 'tree', $etree ],
 		)
 	);
 }
