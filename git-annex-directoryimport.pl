@@ -688,7 +688,7 @@ if (-f $jour_elog) {
 %jour = read_jour(@jour);
 
 my $ouid = "$myid:$urid";
-unless (exists $jour{$ouid} && $witness <= $jour{$ouid}->{clock}) {
+unless (! (exists $jour{$ouid}) or $witness <= $jour{$ouid}->{clock}) {
 	#
 	# Lie about our clock, shhhhhh...
 	# (Git annex calls this thing "vector clock"; i have
