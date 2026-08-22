@@ -689,7 +689,7 @@ if (length $branch) {
 		"refs/heads/$remote/$branch",
 		$orig,
 		"Import tree $urid to $topath\n", set_tree (
-			$orig, $topath => $etree,
+			$orig, $topath => [ OS_IFDIR, 'tree', $etree ],
 		)
 	);
 }
