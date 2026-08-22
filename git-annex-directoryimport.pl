@@ -429,6 +429,7 @@ undef $tmp;
 exit if $nono;
 
 my $md = open2 my ($mi, $mo), qw(git mktree --batch -z);
+select(( select($mo), $| = 1 )[0]);
 
 $SIG{CHLD} = sub {
 	warn "warning: SIGCHLD received\n";
@@ -469,9 +470,10 @@ sub hash_tree
 	foreach (@line) {
 		print $mo "$_$/" or die "write line \`$_': $!\n";
 	}
-	print $mo $/ or die "write line \`': $!\n";
-	
+
 	$/ = "\n";
+	print $mo $/ or die "write line \`': $!\n";
+
 	$toid = <$mi>;
 	defined $toid or die "read tree ID: @{[eof($mi) ? 'EOF' : qq($!)]}\n";
 	chomp $toid;
