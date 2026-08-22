@@ -81,6 +81,116 @@ my $JOUR_ROOT = File::Spec->catfile($GIT_DIR, "annex", "journal");
 #
 open my $jour_lock, '>>', $JOUR_LOCK or die "open $JOUR_LOCK: $!\n";
 
+#
+# Precise (BSD/Darwin-only, for now) nanosecond-exact stat(), via
+# Inline::C -- see mtime_to_sec_ps()'s big comment for WHY this is
+# needed: Time::HiRes::stat's IEEE double can't exactly represent
+# nanosecond-resolution mtimes at current epoch magnitudes, but
+# checkExportContent (Remote/Directory.hs) needs an exact string match
+# against what git-annex will later independently recompute.
+#
+# Only attempted when we'll actually need it ($nono skips all CID
+# writing, so skip the compile too -- no reason to risk a missing
+# C-compiler failure on a codepath that doesn't need it) and only on
+# platforms with the `st_mtimespec.tv_sec`/`.tv_nsec` struct stat
+# fields -- that's Darwin and the *BSDs; Linux uses `st_mtim` instead
+# (different field name, same idea) and is deliberately NOT handled
+# here yet ("we can figure out linux tomorrow").  Anywhere else
+# (Linux, Windows, whatever), $HAVE_PRECISE_STAT stays false and
+# import_file() falls back to the existing Time::HiRes-based
+# mtime_to_sec_ps() -- imprecise, but present -- with a one-time
+# warning so that fallback can't silently become "the normal path"
+# on some platform without anyone noticing.
+#
+my $HAVE_PRECISE_STAT = 0;
+my $warned_imprecise_stat = 0;
+
+unless ($nono) {
+	my %bsdish = map { $_ => 1 } qw(darwin freebsd openbsd netbsd dragonfly);
+	if ($bsdish{$^O}) {
+		#
+		# Cache compiled output under .git/annex/, not the default
+		# (cwd/_Inline/) -- we don't want to litter the repo's
+		# working tree with build artifacts.  Keyed per-repo, which
+		# is fine: the C here is tiny, first-run compile is ~1-2s,
+		# every run after that just loads the cached .so (~instant;
+		# see final report for measured numbers).
+		#
+		my $inline_dir = File::Spec->catdir($GIT_DIR, "annex", "directoryimport-inline");
+		eval {
+			require File::Path;
+			File::Path::make_path($inline_dir);
+			require Inline;
+			Inline->import(C => Config => DIRECTORY => $inline_dir);
+			Inline->import(C => <<'END_C');
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <stdio.h>
+
+/*
+ * One stat(2) call -- inode, size, and raw integer mtime
+ * seconds+nanoseconds (st_mtimespec, the BSD/Darwin struct stat
+ * field name; Linux's is st_mtim, deliberately not handled here),
+ * space-separated in a static buffer.  All four numbers come from
+ * the SAME syscall, so they're guaranteed to describe the same
+ * snapshot of the file (no TOCTOU window between separately
+ * fetching inode vs. size vs. mtime).  No floating point anywhere
+ * on this side -- nsec is a plain integer, exact.
+ *
+ * Empty string return means stat() failed (nonexistent, EACCES on
+ * a parent dir, etc.); caller treats that like -e failing.
+ */
+char* gadi_precise_stat(char *path) {
+	static char buf[256];
+	struct stat st;
+
+	if (stat(path, &st) != 0) {
+		buf[0] = '\0';
+		return buf;
+	}
+
+	snprintf(buf, sizeof(buf), "%llu %llu %ld %ld",
+		(unsigned long long) st.st_ino,
+		(unsigned long long) st.st_size,
+		(long) st.st_mtimespec.tv_sec,
+		(long) st.st_mtimespec.tv_nsec);
+
+	return buf;
+}
+END_C
+			1;
+		} or do {
+			my $err = $@;
+			warn "warning: Inline::C setup for precise $^O stat() failed; " .
+				"falling back to imprecise Time::HiRes-based mtimes for " .
+				"content-identifier logging: $err";
+		};
+		$HAVE_PRECISE_STAT = 1 if defined &gadi_precise_stat;
+	}
+}
+
+#
+# Perl-side wrapper: returns (inode, size, sec, ps) on success (ps in
+# picoseconds, exact -- just nsec*1000, no rounding needed), or the
+# empty list if precise stat isn't available/wired up, or the
+# underlying stat() failed.  Callers should fall back to
+# mtime_to_sec_ps() + the already-in-hand Time::HiRes::stat() data in
+# either of those cases.
+#
+sub precise_stat
+{
+	my ($fn) = @_;
+	return unless $HAVE_PRECISE_STAT;
+
+	my $raw = gadi_precise_stat($fn);
+	return unless defined $raw && length $raw;
+
+	my ($inode, $size, $sec, $nsec) = split ' ', $raw;
+	return unless defined $nsec;
+
+	($inode, $size, $sec, $nsec * 1000);
+}
+
 my $myid = `git config annex.uuid`;
 defined $myid and length $myid or die "missing annex.uuid\n";
 chomp $myid;
@@ -214,18 +324,33 @@ adopt my $sd = open2 my ($si, $so), qw(git
 	annex setpresentkey --batch) unless $nono;
 
 $SIG{CHLD} = sub {
+	#
+	# SIGCHLD fires for ANY reaped child of this process, not just
+	# hd/wd/sd -- e.g. the backtick/system() calls sprinkled all over
+	# this script (git cat-file, git rev-parse, ...), or a compiler
+	# subprocess forked by Inline::C.  Only treat it as fatal when we
+	# actually lost one of OUR tracked children (mirrors the $bad
+	# guard the second $SIG{CHLD} handler, below, already uses for
+	# git mktree) -- previously this exited unconditionally on every
+	# single SIGCHLD delivery, fatally, regardless of which process
+	# it was actually for.
+	#
+	my $bad;
 	while ((my $child = reap) > 0) {
 		my $proc = $child == $hd ? "git-annex-hash-object"
 			: $child == $wd ? "git hash-object"
 			: $child == $sd ? "git annex setpresentkey"
-			: "process $child";
+			: next;
 		my $code = $? & 127 ? "signal @{[$? & 127]}" : "code @{[$? >> 8]}";
 		print STDERR "[$proc exited with $code]\n";
+		$bad = 1;
 	}
-	# Delete ourselves.
-	$SIG{CHLD} = "IGNORE";
-	# Can't really continue without any of these children.
-	exit 255;
+	if ($bad) {
+		# Delete ourselves.
+		$SIG{CHLD} = "IGNORE";
+		# Can't really continue without any of these children.
+		exit 255;
+	}
 };
 
 # Maybe Open2 already sets autoflush?
@@ -519,6 +644,13 @@ sub format_inode_cache
 # plus a best-effort fractional part) into (integer seconds, integer
 # picoseconds).
 #
+# This is the FALLBACK path, used when precise_stat() (see above --
+# Inline::C, BSD/Darwin only for now) isn't available: no C compiler,
+# platform not yet supported (Linux, Windows, ...), or --nono (which
+# skips setting up Inline::C at all).  import_file() warns once, the
+# first time it actually falls back to this, so it can't silently
+# become "the normal path" on some platform without anyone noticing.
+#
 # BIG CAVEAT, empirically confirmed this session (see conversation):
 # Perl's Time::HiRes::stat on this system returns a plain IEEE double
 # (nvsize=8, no long double) for the combined "seconds.fraction"
@@ -544,18 +676,14 @@ sub format_inode_cache
 # means that particular recorded CID silently fails to validate later
 # -- exactly the class of bug this whole feature exists to fix.
 #
-# I'm implementing it this way anyway because that's what was asked
-# for (Time::HiRes::stat, single atomic stat() call -- which also
-# avoids a TOCTOU race between separate inode/size/mtime lookups), and
-# it's correct on filesystems with <= ~microsecond mtime resolution
-# (plenty do). But on nanosecond-resolution filesystems -- and the
-# user's actual import target, an APFS volume, is confirmed to be one
-# -- this can produce a CID that doesn't match what a live fsck will
-# recompute later. See the final report for this as an explicit open
-# question; a fix would need a precise nanosecond source (e.g.
-# shelling out to GNU `stat`/`gstat`, which IS installed on this dev
-# machine and was used above to detect the discrepancy) rather than
-# Time::HiRes::stat alone.
+# On the user's actual import target (an APFS volume, confirmed
+# nanosecond-resolution) this is now only a fallback: precise_stat()
+# above (Inline::C, reading st_mtimespec.tv_nsec directly as an
+# integer, no float involved) gives an exact match instead -- see its
+# comment and the final report for the empirical before/after. This
+# function remains correct on its own terms for filesystems with
+# <= ~microsecond mtime resolution, and as the least-bad fallback
+# everywhere precise_stat() isn't available.
 #
 sub mtime_to_sec_ps
 {
@@ -708,8 +836,25 @@ sub import_file
 	$oid = write_key($link);
 	setpresentkey($key) unless $nono;
 	unless ($nono) {
-		my ($inode, $size, $mtime) = @st[1, 7, 9];
-		my ($sec, $ps) = mtime_to_sec_ps($mtime);
+		my ($inode, $size, $sec, $ps) = precise_stat($fn);
+		unless (defined $ps) {
+			#
+			# No precise (BSD/Darwin Inline::C) stat available or it
+			# failed for this file -- fall back to the already-in-hand
+			# Time::HiRes::stat() data from above.  Warn once so this
+			# can't silently become "the normal path".
+			#
+			unless ($warned_imprecise_stat) {
+				warn "warning: no precise sub-second stat() available " .
+					"on this platform (\$^O=$^O) -- content-identifier " .
+					"mtimes will use Time::HiRes's imprecise double, " .
+					"which may not exactly match what a later fsck " .
+					"recomputes on nanosecond-resolution filesystems\n";
+				$warned_imprecise_stat = 1;
+			}
+			($inode, $size) = @st[1, 7];
+			($sec, $ps) = mtime_to_sec_ps($st[9]);
+		}
 		write_maplog_entry(
 			cid_log_path($key), $urid,
 			format_inode_cache($inode, $size, $sec, $ps),
