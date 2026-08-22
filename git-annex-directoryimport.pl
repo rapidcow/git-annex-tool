@@ -118,6 +118,30 @@ chomp $annex;
 system "git update-ref refs/remotes/$remote/git-annex $annex"
 	and exit ($? || $! || 255);
 
+{
+	my %chld_pid;
+	sub adopt {
+		foreach (@_) {
+			$chld_pid{$_} = 1;
+		}
+	}
+	sub disown {
+		foreach (@_) {
+			delete $chld_pid{$_};
+		}
+	}
+	sub reap {
+		my ($wopt) = (@_, WNOHANG);
+		foreach (keys %chld_pid) {
+			if ((my $child = waitpid($_, $wopt)) > 0) {
+				disown $child;
+				return $child;
+			}
+		}
+		return -1;
+	}
+}
+
 my @hash_ob_argv;
 push @hash_ob_argv, '--backend' => $backend  if defined $backend;
 push @hash_ob_argv, '--filter'  => $sniffr   if defined $sniffr;
@@ -125,17 +149,18 @@ push @hash_ob_argv, '--mimedb'  => $mimedb   if defined $mimedb;
 push @hash_ob_argv, '--rekey'                if defined $rekey;
 
 my $tmp = tempdir( CLEANUP => 1 );
-my $hd = open2 my ($hi, $ho), 'git', -C => $root,
+adopt my $hd = open2 my ($hi, $ho), 'git', -C => $root,
 	'annex-hash-object', qw(-u --batch -z), @hash_ob_argv;
-my $wd = open2 my ($wi, $wo), qw(git hash-object --stdin-paths --no-filters), ('-w') x !$nono;
+adopt my $wd = open2 my ($wi, $wo), qw(git
+	hash-object --stdin-paths --no-filters),
+	('-w') x !$nono;
 # Keep location logs in a jar(journal)
-my $sd = open2 my ($si, $so), qw(git
+adopt my $sd = open2 my ($si, $so), qw(git
 	-c annex.alwayscommit=false
 	annex setpresentkey --batch) unless $nono;
 
 $SIG{CHLD} = sub {
-	warn "warning: SIGCHLD received\n";
-	while ((my $child = waitpid(-1, WNOHANG)) > 0) {
+	while ((my $child = reap) > 0) {
 		my $proc = $child == $hd ? "git-annex-hash-object"
 			: $child == $wd ? "git hash-object"
 			: $child == $sd ? "git annex setpresentkey"
@@ -424,22 +449,25 @@ if (@path) {
 #
 $SIG{CHLD} = "DEFAULT";
 
-close $hi; close $ho; waitpid $hd, 0;
-close $wi; close $wo; waitpid $wd, 0;
+close $hi or warn "close annex-hash-object STDOUT: $!\n";
+close $ho or warn "close annex-hash-object STDIN: $!\n";
+close $wi or warn "close hash-object --stdin-paths STDOUT: $!\n";
+close $wo or warn "close hash-object --stdin-paths STDIN: $!\n";
 unless ($nono) {
-	close $si; close $so; waitpid $sd, 0;
+	close $si or warn "close setpresentkey STDOUT: $!\n";
+	close $so or warn "close setpresentkey STDIN: $!\n";
 }
+reap 0;
 undef $tmp;
 
 exit if $nono;
 
-my $md = open2 my ($mi, $mo), qw(git mktree --batch -z);
+adopt my $md = open2 my ($mi, $mo), qw(git mktree --batch -z);
 select(( select($mo), $| = 1 )[0]);
 
 $SIG{CHLD} = sub {
-	warn "warning: SIGCHLD received\n";
 	my $bad;
-	while ((my $child = waitpid(-1, WNOHANG)) > 0) {
+	while ((my $child = reap) > 0) {
 		my $proc = $child == $md ? "git mktree" : next;
 		my $code = $? & 127 ? "signal @{[$? & 127]}" : "code @{[$? >> 8]}";
 		print STDERR "[$proc exited with $code]\n";
@@ -670,4 +698,5 @@ if (length $branch) {
 }
 
 $SIG{CHLD} = "DEFAULT";
-close $mi; close $mo; waitpid $md, 0;
+close $mi or warn "close mktree STDOUT: $!\n";
+close $mo or warn "close mktree STDIN: $!\n";
