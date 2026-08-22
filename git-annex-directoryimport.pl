@@ -501,11 +501,11 @@ sub hash_tree
 
 	$/ = "\0";
 	print $mo map { "$_$/" } @line and print $mo $/
-		or die "write line \`': $!\n";
+		or die "write mktree: $!\n";
 
 	$/ = "\n";
 	$toid = <$mi>;
-	defined $toid or die "read tree ID: @{[eof($mi) ? 'EOF' : qq($!)]}\n";
+	defined $toid or die "read mktree: @{[eof($mi) ? 'EOF' : qq($!)]}\n";
 	chomp $toid;
 
 	$toid;
@@ -565,15 +565,12 @@ sub set_tree_by_path
 	}
 
 	# Same stuff
+	print $mo map { "$_$/" } @line and print $mo $/
+		or die "write mktree: $!\n";
 
-	foreach (@line) {
-		print $mo "$_$/" or die "write line \`$_': $!\n";
-	}
-	print $mo $/ or die "write line \`': $!\n";
-
-	$/ = "\0";
+	$/ = "\n";
 	$toid = <$mi>;
-	defined $toid or die "read tree ID: @{[eof($mi) ? 'EOF' : qq<$!>]}\n";
+	defined $toid or die "read mktree: @{[eof($mi) ? 'EOF' : qq($!)]}\n";
 	chomp $toid;
 
 	$toid;
