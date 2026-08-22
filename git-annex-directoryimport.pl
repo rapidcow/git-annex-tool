@@ -656,7 +656,7 @@ if (length $branch) {
 	commit (
 		"refs/heads/$remote/$branch",
 		$orig,
-		"Import tree $urid:$topath\n", set_tree (
+		"Import tree $urid to $topath\n", set_tree (
 			$orig, $topath => $etree,
 		)
 	);
