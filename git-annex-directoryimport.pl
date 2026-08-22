@@ -19,6 +19,23 @@ use POSIX qw(:sys_wait_h);  # WNOHANG
 use constant OS_IFLNK => '120000';
 use constant OS_IFDIR => '040000';
 
+# POSIX compat
+use constant S_IFMT => 0777000;
+
+#
+# Be lax: Git asks the file type bits, so 040xxx -> dir ok.
+# I don't think ls-tree would ever show non-standard modes,
+# but whatever i suppose.
+#
+sub OS_ISDIR
+{
+	#
+	# We are only certainly dealing with the wire format
+	# of file modes, so interpret the digits as octal first.
+	#
+	oct($_[0]) & S_IFMT == oct(OS_IFDIR) & S_IFMT;
+}
+
 my $prog = basename($0);
 my $usage = (
 	"usage: $prog "
@@ -79,6 +96,32 @@ if ($branch eq 'git-annex') {
 $topath =~ s/\/$//;
 
 # Save base tree
+
+#
+# the Empty tree is not a constant in the sense that 1 or 2 are.
+# In fact, run this too soon and we'd be showing an unintellible
+# error, showing that we're not in a git repository (or worse,
+# the git binary is absent)... et cetera.  But because i am lazy
+# so, instead of properly inspecting error code, i just defer
+# stuff like these that are less likely to fail in a row here. :P
+#
+# Due to this i am also not going to make this inlineable...
+# (I think i probably could try... but nah.  I'm good today. :)
+#
+{
+	my $null;
+	sub EMPTY
+	{
+		unless (defined $null) {
+			my $null = `git hash-object -t tree --stdin </dev/null`;
+			defined $null or die "git hash-object -t tree --stdin </dev/null: $!\n";
+			chomp $null;
+		}
+		return $null;
+	}
+}
+
+
 my ($orig, $base);
 if (length $branch) {
 	$orig = `git rev-parse --verify refs/heads/$branch`;
@@ -90,8 +133,7 @@ if (length $branch) {
 	defined $base or exit ($? >> 8 || $! || 255);
 	chomp $base;
 } else {
-	$base = `git hash-object -t tree --stdin </dev/null`;
-	chomp $base;
+	$base = EMPTY;
 }
 
 my %tree;
@@ -557,21 +599,9 @@ sub set_tree_by_path
 	open my $ls, '-|', qw(git ls-tree -z), $tish
 		or die "exec ls-tree -z $tish: $!\n";
 
-	while (my ($tk, $tv) = each %$edit) {
-		my ($mode, $type, $oid);
-		if (ref($tv) eq 'ARRAY') {
-			($mode, $type, $oid) = @$tv;
-		} elsif (ref($tv) eq 'HASH' and useful($tv)) {
-			$mode = OS_IFDIR;
-			$type = 'tree';
-			$oid = set_tree_by_path($tk, $tv);
-		} else {
-			next;
-		}
-		push @line, "$mode $type $oid\t$tk";
-	}
-
 	# Round-trip other tree entries
+
+	my %oldie;
 
 	$/ = "\0";
 	while (<$ls>) {
@@ -579,6 +609,13 @@ sub set_tree_by_path
 		my ($info, $name) = split /\t/, $_, 2;
 		unless (exists $edit->{$name}) {
 			push @line, "$info\t$name";
+		} else {
+			my ($mode, $type, $oid) = split " ", $info, 3;
+			$oldie{$name} = {
+				mode => $mode,
+				type => $type,
+				oid => $oid,
+			};
 		}
 	}
 
@@ -587,6 +624,24 @@ sub set_tree_by_path
 			: $? & 127 ? "with signal @{[$? & 127]}"
 			: "with code @{[$? >> 8]}";
 		die "ls-tree -z exited $why\n";
+	}
+
+	while (my ($tk, $tv) = each %$edit) {
+		my ($mode, $type, $oid);
+		if (ref($tv) eq 'ARRAY') {
+			($mode, $type, $oid) = @$tv;
+		} elsif (ref($tv) eq 'HASH' and useful($tv)) {
+			my $old = exists $oldie{$tk}
+				&& $oldie{$tk} eq 'tree'
+				&& OS_ISDIR($oldie{$tk}->{mode})
+				? $oldie{$tk} : EMPTY;
+			$mode = OS_IFDIR;
+			$type = 'tree';
+			$oid = set_tree_by_path($old, $tv);
+		} else {
+			next;
+		}
+		push @line, "$mode $type $oid\t$tk";
 	}
 
 	# Same stuff
