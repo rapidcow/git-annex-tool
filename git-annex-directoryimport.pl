@@ -6,11 +6,12 @@ use warnings;
 use Data::Dumper; # DEBUG :P
 
 use Digest::MD5;  # hashdirmixed
+use Fcntl qw(:flock);  # LOCK_EX
 use File::Basename;
 use File::Temp qw(tempdir);
 use File::Spec;
 use Getopt::Long;
-use List::Util qw(any);
+use List::Util qw(any all);
 use IPC::Open2;
 use POSIX qw(:sys_wait_h);  # WNOHANG
 
@@ -46,9 +47,19 @@ my ($remote, $target, @path) = @ARGV;
 ($stdin or @path) or die "missing --batch and import paths\n";
 ($stdin xor @path) or die "--batch mode and import paths are mutually exclusive\n";
 
-my $uuid = `git config remote.$remote.annex-uuid`;
-defined $uuid and length $uuid or die "bad remote \`$remote': missing annex-uuid\n";
-chomp $uuid;
+my $GIT_DIR = `git rev-parse --git-dir`;
+defined $GIT_DIR or die "cannot haz GIT_DIR (Not in a git repository?)\n";
+chomp $GIT_DIR;
+my $JOUR_LOCK = File::Spec->catfile($GIT_DIR, "annex", "journal.lck");
+my $JOUR_ROOT = File::Spec->catfile($GIT_DIR, "annex", "journal");
+
+my $myid = `git config annex.uuid`;
+defined $myid and length $myid or die "missing annex.uuid\n";
+chomp $myid;
+
+my $urid = `git config remote.$remote.annex-uuid`;
+defined $urid and length $urid or die "bad remote \`$remote': missing annex-uuid\n";
+chomp $urid;
 
 my $root = `git config remote.$remote.annex-directory`;
 defined $root and length $root or die "bad remote \`$remote': missing annex-directory\n";
@@ -70,12 +81,12 @@ $topath =~ s/\/$//;
 # Save base tree
 my $base;
 if (length $branch) {
-	my $head = `git rev-parse refs/heads/$branch`;
+	my $head = `git rev-parse --verify refs/heads/$branch`;
 	defined $head or exit ($? || $! || 255);
 	chomp $head;
 	system "git update-ref refs/remotes/$remote/$branch $head"
 		and exit ($? || $! || 255);
-	$base = `git rev-parse $head^{tree}`;
+	$base = `git rev-parse --verify $head^{tree}`;
 	defined $base or exit ($? || $! || 255);
 	chomp $base;
 } else {
@@ -101,13 +112,11 @@ my %tree;
 }
 
 # Save git-annex state
-{
-	my $head = `git rev-parse refs/heads/git-annex`;
-	defined $head or exit ($? || $! || 255);
-	chomp $head;
-	system "git update-ref refs/remotes/$remote/git-annex $head"
-		and exit ($? || $! || 255);
-}
+my $annex = `git rev-parse --verify refs/heads/git-annex`;
+defined $annex or exit ($? || $! || 255);
+chomp $annex;
+system "git update-ref refs/remotes/$remote/git-annex $annex"
+	and exit ($? || $! || 255);
 
 my @hash_ob_argv;
 push @hash_ob_argv, '--backend' => $backend  if defined $backend;
@@ -119,7 +128,10 @@ my $tmp = tempdir( CLEANUP => 1 );
 my $hd = open2 my ($hi, $ho), 'git', -C => $root,
 	'annex-hash-object', qw(-u --batch -z), @hash_ob_argv;
 my $wd = open2 my ($wi, $wo), qw(git hash-object --stdin-paths --no-filters), ('-w') x !$nono;
-my $sd = open2 my ($si, $so), qw(git annex setpresentkey --batch) unless $nono;
+# Keep location logs in a jar(journal)
+my $sd = open2 my ($si, $so), qw(git
+	-c annex.alwayscommit=false
+	annex setpresentkey --batch) unless $nono;
 
 $SIG{CHLD} = sub {
 	while ((my $child = waitpid(-1, WNOHANG)) > 0) {
@@ -189,7 +201,7 @@ sub setpresentkey
 	($key) = @_;
 
 	$/ = "\012";
-	print $so "$key $uuid 1$/";
+	print $so "$key $urid 1$/";
 	defined ($out = <$si>) or die "setpresentkey EOF\n";
 
 	unless ($out =~ /setpresentkey \Q$key\E ok/) {
@@ -237,25 +249,10 @@ sub pplen
 	scalar @{[ $p =~ m([^\/]+)g ]};
 }
 
-sub get_path
+sub set_by_path
 {
-	my ($mode, $path, $blob) = @_;
+	my ($tree, $path, $mode, $type, $oid) = @_;
 	my @path = split '/', $path;
-	my $tree = \%tree;
-
-	foreach my $name (@path[0 .. $#path-1]) {
-		return unless exists $tree->{$name};
-		return unless ref($tree->{$name}) eq 'HASH';
-		$tree = $tree->{$name};
-	}
-	$tree->{$path[$#path]};
-}
-
-sub set_path
-{
-	my ($mode, $path, $blob) = @_;
-	my @path = split '/', $path;
-	my $tree = \%tree;
 	my $name;
 
 	foreach my $i (0 .. $#path-1) {
@@ -282,7 +279,15 @@ sub set_path
 			warn "warning: mode change at leaf node \`$path': ",
 				$tree->{$name}->[0], " -> $mode\n";
 		}
-	} $tree->{$path[$#path]} = [ $mode, $blob ];
+	}
+	if (all { defined } $mode, $type, $oid) {
+		$tree->{$path[$#path]} = [ $mode, $type, $oid ];
+	} else {
+		# pretty low-level operation; it doesn't
+		# prune parent directories when they become
+		# empty indirectly after this deletion.
+		delete $tree->{$path[$#path]};
+	}
 }
 
 sub import_file
@@ -327,7 +332,7 @@ sub import_file
 
 	$oid = write_key($link);
 	setpresentkey($key) unless $nono;
-	set_path(OS_IFLNK, $path, $oid);
+	set_by_path(\%tree, $path, OS_IFLNK, 'blob', $oid);
 
 	1;
 }
@@ -410,9 +415,7 @@ if (@path) {
 	}
 }
 
-print STDERR Dumper \%tree;
-
-# We are done, so children are expected to die
+# Done with this phase.
 $SIG{CHLD} = "IGNORE";
 
 close $hi; close $ho; waitpid $hd, 0;
@@ -421,3 +424,234 @@ unless ($nono) {
 	close $si; close $so; waitpid $sd, 0;
 }
 undef $tmp;
+
+exit if $nono;
+
+my $md = open2 my ($mi, $mo), qw(git mktree --batch -z);
+
+$SIG{CHLD} = sub {
+	my $bad;
+	while ((my $child = waitpid(-1, WNOHANG)) > 0) {
+		my $proc = $child == $md ? "git mktree" : next;
+		my $code = $? & 127 ? "signal @{[$? & 127]}" : "code @{[$? >> 8]}";
+		print STDERR "[$proc exited with $code]\n";
+		$bad = 1;
+	}
+	if ($bad) {
+		$SIG{CHLD} = "IGNORE";
+		# mktree is fatal too.
+		exit 255;
+	}
+};
+
+sub hash_tree
+{
+	local ($., $/);
+	my ($tree, @line, $toid);
+
+	($tree) = @_;
+	while (my ($tk, $tv) = each %$tree) {
+		my ($mode, $type, $oid);
+		if (ref($tv) eq 'ARRAY') {
+			($mode, $type, $oid) = @$tv;
+			push @line, "$mode $type $oid\t$tk";
+		} else {
+			$mode = OS_IFDIR;
+			$type = 'tree';
+			$oid = hash_tree($tv);
+			push @line, "$mode $type $oid\t$tk";
+		}
+	}
+
+	$/ = "\0";
+	foreach (@line) {
+		print $mo "$_$/" or die "write line \`$_': $!\n";
+	}
+	print $mo $/ or die "write line \`': $!\n";
+	
+	$toid = <$mi>;
+	defined $toid or die "read tree ID: @{[eof($mi) ? 'EOF' : qq($!)]}\n";
+	chomp $toid;
+
+	$toid;
+}
+
+# set entry in a tree (the entry is not necessarily a blob).
+sub set_tree
+{
+	my ($tish, @edit, %edit) = @_;
+
+	while (@edit >= 2) {
+		my ($path, $info) = splice(@edit, 0, 2);
+		my @info = $info ? @$info : ();
+		set_by_path(\%edit, $path, @info);
+	}
+
+	set_tree_by_path($tish, \%edit);
+}
+
+sub set_tree_by_path
+{
+	local ($?, $!, $., $/);
+	my ($tish, $edit) = @_;
+	my (@line, $toid);
+
+	open my $ls, '-|', qw(git ls-tree -z), $tish
+		or die "exec ls-tree -z $tish: $!\n";
+
+	while (my ($tk, $tv) = each %$edit) {
+		my ($mode, $type, $oid);
+		if (ref($tv) eq 'ARRAY') {
+			($mode, $type, $oid) = @$tv;
+		} elsif (defined $tv) {
+			$mode = OS_IFDIR;
+			$type = 'tree';
+			$oid = set_tree_by_path($tk, $tv);
+		}
+		push @line, "$mode $type $oid\t$tk";
+	}
+
+	# Round-trip other tree entries
+
+	$/ = "\0";
+	while (<$ls>) {
+		chomp;
+		my ($info, $name) = split /\t/, 2;
+		unless (exists $edit->{$name}) {
+			push @line, "$info\t$name";
+		}
+	}
+
+	unless ($! = 0, close $ls) {
+		my $why = $! ? "due to error: $!\n"
+			: $? & 127 ? "with signal @{[$? & 127]}"
+			: "with code @{[$? >> 8]}";
+		print STDERR "[ls-tree -z exited $why]\n";
+	}
+
+	# Same stuff
+
+	$/ = "\0";
+	foreach (@line) {
+		print $mo "$_$/" or die "write line \`$_': $!\n";
+	}
+	print $mo $/ or die "write line \`': $!\n";
+	
+	$toid = <$mi>;
+	defined $toid or die "read tree ID: @{[eof($mi) ? 'EOF' : qq<$!>]}\n";
+	chomp $toid;
+
+	$toid;
+}
+
+sub commit
+{
+	my ($branch, $oldoid, $mesg, $tree) = @_;
+
+	open my $ct, '-|', qw(git commit-tree),
+		-p => $oldoid,
+		-m => $mesg, $tree
+			or die "exec git commit-tree: $!\n";
+	my $newoid = <$ct>;
+	close $ct;
+	defined $newoid or die "git commit-tree failed\n";
+	chomp $newoid;
+
+	system qw(git update-ref), $branch, $newoid, $oldoid
+		and die "git update-ref failed\n";
+	$newoid;
+}
+
+my $etree = hash_tree \%tree;
+my $witness = time;
+my $myannex = commit (
+	"refs/heads/$remote/git-annex",
+	$annex,
+	"graft\n", set_tree (
+		"refs/remotes/$remote/git-annex",
+		"export.tree" => [ OS_IFDIR, 'tree', $etree ],
+	)
+);
+$myannex = commit (
+	"refs/heads/$remote/git-annex",
+	$myannex,
+	"undo graft\n", set_tree (
+		"refs/remotes/$remote/git-annex",
+		"export.tree" => undef,
+	)
+);
+
+$SIG{CHLD} = "IGNORE";
+close $mi; close $mo; waitpid $md, 0;
+
+if (system qw(git update-ref), 'refs/heads/git-annex', $myannex, $annex) {
+	warn (
+		"warning: Failed to update refs/heads/git-annex ",
+		"(possible race condition?)\n"
+	);
+} else {
+	$annex = $myannex;
+}
+
+sub read_jour {
+	# MapLog format:
+	# clock <> sp <> field <> sp <> value <> nl
+
+	my %jour;
+
+	# Copy only!  We want to round-trip.
+	chomp (my @lines = @_);
+
+	foreach (@lines) {
+		my ($clock, $field, $value) = split ' ', $_, 3;
+		$clock =~ s/s$//;
+
+	# Loose at tiebreakers; last critter wins?
+		unless (exists $jour{$field} && $clock < $jour{$field}->{clock}) {
+			$jour{$field} = {
+				clock => $clock,
+				value => $value,
+			};
+		}
+	}
+
+	%jour;
+}
+
+open my $lock, '>>', $JOUR_LOCK or die "open $JOUR_LOCK: $!\n";
+flock $lock, LOCK_EX or die "flock LOCK_EX: $!\n";
+my $jour_elog = File::Spec->catfile($JOUR_ROOT, "export.log");
+
+my (@jour, %jour);  # JoJo
+
+if (-f $jour_elog) {
+	open my $jour_elog, '<', $jour_elog or die "journal open export.log: $!\n";
+	@jour = <$jour_elog>;
+	close $jour_elog;
+} else {
+	`git cat-file refs/heads/git-annex:export.log 2>/dev/null`;
+}
+%jour = read_jour(@jour);
+
+my $ouid = "$myid:$urid";
+unless (exists $jour{$ouid} && $witness <= $jour{$ouid}->{clock}) {
+	#
+	# Lie about our clock, shhhhhh...
+	# (Git annex calls this thing "vector clock"; i have
+	# no idea what that is... perhaps vector = monotonic?)
+	#
+	$witness = $jour{$ouid}->{clock} + 1;
+}
+
+open my $elog, '>', $jour_elog
+	or die "journal open export.log: $!\n";
+print $elog @jour, "${witness}s $ouid $etree\n" and close $elog
+	or die "journal close export.log: $!\n";
+
+flock $lock, LOCK_UN;
+close $lock;
+
+if (my $err = system qw(git annex merge)) {
+	die "exec git annex merge: $!\n" if $err == -1;
+	die "git annex merge died of signal" if & 127;
+}
