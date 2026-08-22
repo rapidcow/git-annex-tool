@@ -635,7 +635,7 @@ sub set_tree_by_path
 			my $old = exists $oldie{$tk}
 				&& $oldie{$tk}->{type} eq 'tree'
 				&& OS_ISDIR($oldie{$tk}->{mode})
-				? $oldie{$tk} : EMPTY;
+				? $oldie{$tk}->{oid} : EMPTY;
 			$mode = OS_IFDIR;
 			$type = 'tree';
 			$oid = set_tree_by_path($old, $tv);
