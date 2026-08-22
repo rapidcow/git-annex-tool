@@ -739,7 +739,7 @@ if (-f $jour_elog) {
 	@jour = <$jour_elog>;
 	close $jour_elog;
 } else {
-	@jour = `git cat-file refs/heads/git-annex:export.log 2>/dev/null`;
+	@jour = `git cat-file blob refs/heads/git-annex:export.log 2>/dev/null`;
 }
 %jour = read_jour(@jour);
 
