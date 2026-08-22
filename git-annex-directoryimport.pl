@@ -712,7 +712,7 @@ if (my $err = system qw(git annex merge)) {
 
 if (length $branch) {
 	commit (
-		"refs/heads/$remote/$branch",
+		"refs/remotes/$remote/$branch",
 		$orig,
 		"Import tree $urid to $topath\n", set_tree (
 			$orig,
