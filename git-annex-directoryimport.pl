@@ -633,7 +633,7 @@ sub set_tree_by_path
 			($mode, $type, $oid) = @$tv;
 		} elsif (ref($tv) eq 'HASH' and useful($tv)) {
 			my $old = exists $oldie{$tk}
-				&& $oldie{$tk} eq 'tree'
+				&& $oldie{$tk}->{type} eq 'tree'
 				&& OS_ISDIR($oldie{$tk}->{mode})
 				? $oldie{$tk} : EMPTY;
 			$mode = OS_IFDIR;
