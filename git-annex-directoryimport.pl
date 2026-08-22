@@ -417,12 +417,17 @@ if (@path) {
 }
 
 # Done with this phase.
-$SIG{CHLD} = "IGNORE";
+# N.B. need SIG_DFL because we want zombies.
+# SIG_IGN would result in a deadlock as we
+# wait for a (non-zombie, completely discarded)
+# child process.
+#
+$SIG{CHLD} = "DEFAULT";
 
-close $hi; close $ho; waitpid $hd, 0;#print "Wait h $hd ok\n";
-close $wi; close $wo; waitpid $wd, 0;#print "Wait w $wd ok\n";
+close $hi; close $ho; waitpid $hd, 0;
+close $wi; close $wo; waitpid $wd, 0;
 unless ($nono) {
-	close $si; close $so; waitpid $sd, 0;#print "Wait s $sd ok\n";
+	close $si; close $so; waitpid $sd, 0;
 }
 undef $tmp;
 
@@ -664,5 +669,5 @@ if (length $branch) {
 	);
 }
 
-$SIG{CHLD} = "IGNORE";
+$SIG{CHLD} = "DEFAULT";
 close $mi; close $mo; waitpid $md, 0;
