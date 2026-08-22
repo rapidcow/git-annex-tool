@@ -79,7 +79,7 @@ if ($branch eq 'git-annex') {
 $topath =~ s/\/$//;
 
 # Save base tree
-my $base;
+my ($orig, $base);
 if (length $branch) {
 	my $head = `git rev-parse --verify refs/heads/$branch`;
 	defined $head or exit ($? || $! || 255);
@@ -568,7 +568,7 @@ my $myannex = commit (
 	"refs/heads/$remote/git-annex",
 	$annex,
 	"graft\n", set_tree (
-		"refs/remotes/$remote/git-annex",
+		$annex,
 		"export.tree" => [ OS_IFDIR, 'tree', $etree ],
 	)
 );
@@ -576,13 +576,9 @@ $myannex = commit (
 	"refs/heads/$remote/git-annex",
 	$myannex,
 	"undo graft\n", set_tree (
-		"refs/remotes/$remote/git-annex",
-		"export.tree" => undef,
+		$myannex, "export.tree" => undef,
 	)
 );
-
-$SIG{CHLD} = "IGNORE";
-close $mi; close $mo; waitpid $md, 0;
 
 if (system qw(git update-ref), 'refs/heads/git-annex', $myannex, $annex) {
 	warn (
@@ -655,3 +651,16 @@ if (my $err = system qw(git annex merge)) {
 	die "exec git annex merge: $!\n" if $err == -1;
 	die "git annex merge died of signal" if & 127;
 }
+
+if (length $branch) {
+	commit (
+		"refs/heads/$remote/$branch",
+		$orig,
+		"Import tree $urid:$topath\n", set_tree (
+			$orig, $topath => $etree,
+		)
+	);
+}
+
+$SIG{CHLD} = "IGNORE";
+close $mi; close $mo; waitpid $md, 0;
