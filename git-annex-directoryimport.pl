@@ -81,12 +81,12 @@ $topath =~ s/\/$//;
 # Save base tree
 my ($orig, $base);
 if (length $branch) {
-	my $head = `git rev-parse --verify refs/heads/$branch`;
-	defined $head or exit ($? >> 8 || $! || 255);
-	chomp $head;
-	system "git update-ref refs/remotes/$remote/$branch $head"
+	$orig = `git rev-parse --verify refs/heads/$branch`;
+	defined $orig or exit ($? >> 8 || $! || 255);
+	chomp $orig;
+	system "git update-ref refs/remotes/$remote/$branch $orig"
 		and exit ($? || $! || 255);
-	$base = `git rev-parse --verify $head^{tree}`;
+	$base = `git rev-parse --verify $orig^{tree}`;
 	defined $base or exit ($? >> 8 || $! || 255);
 	chomp $base;
 } else {
