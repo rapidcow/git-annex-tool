@@ -437,7 +437,7 @@ sub read_maplog
 		next unless defined $field;
 		$clock =~ s/s$//;
 
-		# Loose at tiebreakers; last critter wins?
+	# Loose at tiebreakers; last critter wins?
 		unless (exists $jour{$field} && $clock < $jour{$field}->{clock}) {
 			$jour{$field} = {
 				clock => $clock,
