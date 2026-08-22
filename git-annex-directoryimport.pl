@@ -82,12 +82,12 @@ $topath =~ s/\/$//;
 my ($orig, $base);
 if (length $branch) {
 	my $head = `git rev-parse --verify refs/heads/$branch`;
-	defined $head or exit ($? || $! || 255);
+	defined $head or exit ($? >> 8 || $! || 255);
 	chomp $head;
 	system "git update-ref refs/remotes/$remote/$branch $head"
 		and exit ($? || $! || 255);
 	$base = `git rev-parse --verify $head^{tree}`;
-	defined $base or exit ($? || $! || 255);
+	defined $base or exit ($? >> 8 || $! || 255);
 	chomp $base;
 } else {
 	$base = `git hash-object -t tree --stdin </dev/null`;
@@ -113,10 +113,10 @@ my %tree;
 
 # Save git-annex state
 my $annex = `git rev-parse --verify refs/heads/git-annex`;
-defined $annex or exit ($? || $! || 255);
+defined $annex or exit ($? >> 8 || $! || 255);
 chomp $annex;
 system "git update-ref refs/remotes/$remote/git-annex $annex"
-	and exit ($? || $! || 255);
+	and exit ($? >> 8 || $! || 255);
 
 {
 	my %chld_pid;
@@ -590,14 +590,14 @@ sub commit
 	chomp $newoid;
 
 	system qw(git update-ref), $branch, $newoid, $oldoid
-		and die "git update-ref failed\n";
+		and exit ($? >> 8 || $! || 255);
 	$newoid;
 }
 
 my $etree = hash_tree \%tree;
 my $witness = time;
 my $myannex = commit (
-	"refs/heads/$remote/git-annex",
+	"refs/remotes/$remote/git-annex",
 	$annex,
 	"graft\n", set_tree (
 		$annex,
@@ -605,7 +605,7 @@ my $myannex = commit (
 	)
 );
 $myannex = commit (
-	"refs/heads/$remote/git-annex",
+	"refs/remotes/$remote/git-annex",
 	$myannex,
 	"undo graft\n", set_tree (
 		$myannex, "export.tree" => undef,
