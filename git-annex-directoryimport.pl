@@ -112,6 +112,7 @@ $topath =~ s/\/$//;
 	my $null;
 	sub EMPTY
 	{
+		local $/ = "\012";
 		unless (defined $null) {
 			$null = `git hash-object -t tree --stdin </dev/null`;
 			defined $null or die "git hash-object -t tree --stdin </dev/null: $!\n";
@@ -648,7 +649,7 @@ sub set_tree_by_path
 	print $mo map { "$_$/" } @line and print $mo $/
 		or die "write mktree: $!\n";
 
-	$/ = "\n";
+	$/ = "\012";
 	$toid = <$mi>;
 	defined $toid or die "read mktree: @{[eof($mi) ? 'EOF' : qq($!)]}\n";
 	chomp $toid;
