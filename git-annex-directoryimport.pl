@@ -5,7 +5,7 @@ use warnings;
 
 use Data::Dumper; # DEBUG :P
 
-use Digest::MD5;  # hashdirmixed
+use Digest::MD5 qw(md5_hex);  # hashdirmixed, hashDirLower (branchHashDir)
 use Fcntl qw(:flock);  # LOCK_EX
 use File::Basename;
 use File::Temp qw(tempdir);
@@ -14,6 +14,7 @@ use Getopt::Long;
 use List::Util qw(any all);
 use IPC::Open2;
 use POSIX qw(:sys_wait_h);  # WNOHANG
+use Time::HiRes ();  # sub-second stat(), for content-identifier logging
 
 # Octal stat (OS) constants
 use constant OS_IFLNK => '120000';
@@ -69,6 +70,16 @@ defined $GIT_DIR or die "cannot haz GIT_DIR (Not in a git repository?)\n";
 chomp $GIT_DIR;
 my $JOUR_LOCK = File::Spec->catfile($GIT_DIR, "annex", "journal.lck");
 my $JOUR_ROOT = File::Spec->catfile($GIT_DIR, "annex", "journal");
+
+#
+# Opened once, up front (cheap).  We do NOT hold this locked for the
+# whole run: `git annex setpresentkey --batch` (spawned below) takes
+# and releases this same lock once per key it processes, so holding
+# it continuously here would stall every one of its writes.  Instead,
+# each journal read-modify-write critical section (see
+# write_maplog_entry() below) flocks it just for its own duration.
+#
+open my $JOUR_LOCKFH, '>>', $JOUR_LOCK or die "open $JOUR_LOCK: $!\n";
 
 my $myid = `git config annex.uuid`;
 defined $myid and length $myid or die "missing annex.uuid\n";
@@ -278,6 +289,288 @@ sub setpresentkey
 	}
 }
 
+#
+# --- git-annex branch journal: generic MapLog read/write machinery ---
+#
+# Both export.log and <key>.log.cid share the same on-wire format
+# (Logs/MapLog.hs): each line is "<clock> <field> <value>\n", where
+# <clock> is a plain decimal integer (a trailing "s" is accepted but
+# not required -- Utility/TimeStamp.hs's parserPOSIXTime treats it as
+# optional), and duplicate <field> lines are folded by keeping the one
+# with the highest clock (ties broken arbitrarily/last-wins, per the
+# MapLog.hs `best` function using a non-strict ">").
+#
+
+sub read_maplog
+{
+	# Copy only!  We want to round-trip the raw lines verbatim.
+	my %jour;
+	chomp (my @lines = @_);
+
+	foreach (@lines) {
+		my ($clock, $field, $value) = split ' ', $_, 3;
+		next unless defined $field;
+		$clock =~ s/s$//;
+
+		# Loose at tiebreakers; last critter wins?
+		unless (exists $jour{$field} && $clock < $jour{$field}->{clock}) {
+			$jour{$field} = {
+				clock => $clock,
+				value => $value,
+			};
+		}
+	}
+
+	%jour;
+}
+
+#
+# Given a folded MapLog map and a field, return a clock value that is
+# guaranteed to be strictly greater than whatever is already recorded
+# for that field (or just $witness itself -- default: now -- if there's
+# no existing entry, or $witness already exceeds it).
+#
+# ("Git annex calls this thing "vector clock"; i have no idea what
+# that is... perhaps vector = monotonic?)
+#
+sub next_clock
+{
+	my ($jour, $field, $witness) = @_;
+	$witness = time unless defined $witness;
+
+	if (exists $jour->{$field} && $witness <= $jour->{$field}->{clock}) {
+		#
+		# Lie about our clock, shhhhhh...
+		#
+		$witness = $jour->{$field}->{clock} + 1;
+	}
+
+	$witness;
+}
+
+#
+# journalFile mangling (Annex/Journal.hs):
+#   mangle c | isPathSeparator c = '_'
+#            | c == '_'          = "__"
+#            | otherwise         = c
+# A single left-to-right per-character fold: order between the two
+# special cases doesn't matter since a character can't be both.
+#
+sub journal_mangle
+{
+	my ($path) = @_;
+	my $out = '';
+	foreach my $c (split //, $path) {
+		if ($c eq '_') {
+			$out .= '__';
+		} elsif ($c eq '/') {
+			$out .= '_';
+		} else {
+			$out .= $c;
+		}
+	}
+	$out;
+}
+
+#
+# Read (if present) + fold + compute new clock + atomically append one
+# fresh line + write back, for the journal file corresponding to
+# branch-relative path $relpath (e.g. "export.log" or
+# "<h1>/<h2>/<key>.log.cid").  Locking is scoped to just this
+# read-modify-write; see the note by $JOUR_LOCKFH above for why.
+#
+# Returns the clock actually used (which the caller may need again,
+# e.g. export.log's $witness is reused for nothing else currently, but
+# keeping it symmetric is cheap and matches next_clock()'s contract).
+#
+{
+my $tmp_ctr = 0;
+sub write_maplog_entry
+{
+	my ($relpath, $field, $value, $witness) = @_;
+	my $jourfile = File::Spec->catfile($JOUR_ROOT, journal_mangle($relpath));
+	my (@lines, %jour);
+
+	flock $JOUR_LOCKFH, LOCK_EX or die "flock LOCK_EX: $!\n";
+
+	if (-f $jourfile) {
+		open my $jf, '<', $jourfile
+			or die "journal open $relpath: $!\n";
+		@lines = <$jf>;
+		close $jf;
+	} else {
+		@lines = `git cat-file blob refs/heads/git-annex:$relpath 2>/dev/null`;
+	}
+	%jour = read_maplog(@lines);
+	$witness = next_clock(\%jour, $field, $witness);
+
+	#
+	# Atomic write: build the temp file in the SAME directory as the
+	# target (never File::Temp's default /tmp, which may be a
+	# different filesystem -- that'd make the rename() a cross-device
+	# copy-in-disguise, not atomic), then rename() onto the target.
+	#
+	my $tmpfile = File::Spec->catfile($JOUR_ROOT, ".tmp.$$." . (++$tmp_ctr));
+	my $ok = eval {
+		open my $out, '>', $tmpfile
+			or die "journal open tmp for $relpath: $!\n";
+		print $out @lines, "${witness}s $field $value\n" and close $out
+			or die "journal write $relpath: $!\n";
+		rename $tmpfile, $jourfile
+			or die "journal rename $relpath: $!\n";
+		1;
+	};
+	unless ($ok) {
+		my $err = $@;
+		unlink $tmpfile;
+		flock $JOUR_LOCKFH, LOCK_UN;
+		die $err;
+	}
+
+	flock $JOUR_LOCKFH, LOCK_UN;
+	$witness;
+}
+}
+
+#
+# hashDirLower (Annex/DirHashes.hs), with the default HashLevels 2:
+#   hashDirLower n k = hashDirs n 3 $ S.take 6 $ hashByteString $
+#       digestToHash $ md5s $ serializeKey' $ nonChunkKey k
+# digestToHash renders the MD5 digest via `convertToBase Base16`
+# (Utility/Hash/Types.hs), i.e. plain lowercase hex -- confirmed by
+# reading that source, and cross-checked live against the real repo's
+# git-annex branch (a known key's .log path landed exactly where this
+# formula predicts; see conversation).  serializeKey' of an ordinary
+# key (no '&', '%', ':', '/' in it) is just the key string itself, the
+# same string already held in $key elsewhere in this script.
+#
+sub hashdirlower
+{
+	my ($key) = @_;
+	my $h = md5_hex($key);
+	(substr($h, 0, 3), substr($h, 3, 3));
+}
+
+#
+# The branch-relative path of a key's remote content-identifier log,
+# per remoteContentIdentifierLogFile (Logs.hs): branchHashDir key </>
+# keyFile key <> ".log.cid".  keyFile of an ordinary key is the key
+# string itself (see hashdirlower's comment above).
+#
+sub cid_log_path
+{
+	my ($key) = @_;
+	my ($h1, $h2) = hashdirlower($key);
+	"$h1/$h2/$key.log.cid";
+}
+
+#
+# showInodeCache (Utility/InodeCache.hs):
+#   showInodeCache (InodeCache (InodeCachePrim inode size (MTimeHighRes mtime))) =
+#     let (t, d) = separate (== '.') (takeWhile (/= 's') (show mtime))
+#     in unwords [ show inode, show size, t, d ]
+#
+# `mtime :: POSIXTime` is `Data.Fixed.Pico` under the hood: picosecond
+# resolution, backed by an arbitrary-precision Integer -- exact, no
+# float involved on the Haskell side.  Its Show instance (by way of
+# NominalDiffTime's, which is what POSIXTime really is) appends a
+# literal "s" (stripped above by takeWhile) after formatting the
+# number via Data.Fixed's showFixed logic, which:
+#   - if the picosecond fraction is exactly 0, shows ONLY the integer
+#     seconds, with NO decimal point at all (not even ".0");
+#   - otherwise, zero-pads the fraction on the LEFT to 12 digits (Pico's
+#     resolution is 10^12), then strips trailing zeros from the right
+#     (at least one nonzero digit always remains in this branch).
+#
+# Consequence for the exact-zero-fraction case: `separate (== '.')`
+# finds no '.' in the string, so d = "" (empty).  `unwords [inode,
+# size, t, ""]` still inserts the separating space before that empty
+# 4th field, i.e. Haskell's `unwords` is a plain `intercalate " "`
+# with no special-casing of empty elements -- so the result has a
+# TRAILING SPACE.  We replicate that exactly below (via Perl's join,
+# which has the identical no-special-casing behaviour), since
+# Remote/Directory.hs's checkExportContent compares these strings for
+# exact equality.
+#
+# CONFIDENCE NOTE (please read before relying on this in anger):
+# I do not have a working GHC/runghc on this system, so the trimming
+# semantics above are derived from documentation/memory of `base`'s
+# Fixed/Pico Show instance, NOT verified by actually running GHC.
+# They ARE, however, cross-checked against real .log.cid entries
+# pulled read-only from the user's live git-annex branch this session
+# (e.g. fractions with preserved leading zeros and variable trimmed
+# width, such as "07200864" and "055087484"), which matches this
+# model and rules out several plausible alternative behaviours (e.g.
+# "always 12 digits" or "leading zeros stripped too").
+#
+sub format_inode_cache
+{
+	my ($inode, $size, $sec, $ps) = @_;   # 0 <= $ps < 10**12
+	my $frac = '';
+	if ($ps != 0) {
+		$frac = sprintf('%012d', $ps);
+		$frac =~ s/0+$//;
+	}
+	join(' ', $inode, $size, $sec, $frac);
+}
+
+#
+# Split a Time::HiRes::stat() hi-res mtime (a float: whole seconds
+# plus a best-effort fractional part) into (integer seconds, integer
+# picoseconds).
+#
+# BIG CAVEAT, empirically confirmed this session (see conversation):
+# Perl's Time::HiRes::stat on this system returns a plain IEEE double
+# (nvsize=8, no long double) for the combined "seconds.fraction"
+# value.  At current epoch magnitudes (~1.7-1.8 billion seconds), a
+# double's ULP there is ~2^-22s =~ 238 NANOSECONDS -- coarser than the
+# nanosecond-resolution timestamps real filesystems like APFS actually
+# store.  Concretely: for a file with true raw mtime
+# 1787419732.234662555 (verified via GNU `stat --format='%.9Y'`,
+# which reads the raw stat(2) tv_nsec integer directly, no float
+# involved), Time::HiRes::stat returned 1787419732.23466253280639648,
+# i.e. WRONG starting at the 8th fractional digit -- not just "extra
+# noise past the true precision", an actually incorrect value at that
+# position.  perldoc Time::HiRes says as much itself: "do not expect
+# nanosecond resolution, or even a microsecond resolution."
+#
+# This is a fundamental limitation of combining a large epoch integer
+# and a tiny fraction into one IEEE double, not something fixable by
+# reformatting after the fact -- the bits are simply gone by the time
+# Perl sees the value.  Since Remote/Directory.hs's checkExportContent
+# does exact string equality against what git-annex will *later*
+# independently (and exactly, via Haskell's arbitrary-precision Pico)
+# recompute from the same file, a mismatched low-order digit here
+# means that particular recorded CID silently fails to validate later
+# -- exactly the class of bug this whole feature exists to fix.
+#
+# I'm implementing it this way anyway because that's what was asked
+# for (Time::HiRes::stat, single atomic stat() call -- which also
+# avoids a TOCTOU race between separate inode/size/mtime lookups), and
+# it's correct on filesystems with <= ~microsecond mtime resolution
+# (plenty do). But on nanosecond-resolution filesystems -- and the
+# user's actual import target, an APFS volume, is confirmed to be one
+# -- this can produce a CID that doesn't match what a live fsck will
+# recompute later. See the final report for this as an explicit open
+# question; a fix would need a precise nanosecond source (e.g.
+# shelling out to GNU `stat`/`gstat`, which IS installed on this dev
+# machine and was used above to detect the discrepancy) rather than
+# Time::HiRes::stat alone.
+#
+sub mtime_to_sec_ps
+{
+	my ($mtime) = @_;
+	my $sec = int($mtime);
+	my $frac = $mtime - $sec;
+	$frac = 0 if $frac < 0;   # paranoia; shouldn't happen
+	my $ps = int($frac * 1_000_000_000_000 + 0.5);
+	if ($ps >= 1_000_000_000_000) {
+		$ps -= 1_000_000_000_000;
+		$sec += 1;
+	}
+	($sec, $ps);
+}
+
 # As for "." and "..": they're special, even on MSDOS.
 #  Please, if any one uses it for file name, i will
 #  personally slam them with a sledgehammer.
@@ -377,7 +670,13 @@ sub import_file
 	}
 
 	$fn = File::Spec->join($root, $fb);
-	unless (-e $fn) {
+	#
+	# One atomic stat(), reused below for the content-identifier log
+	# (inode/size/mtime) -- also avoids a TOCTOU race between separate
+	# existence/type/inode/size/mtime lookups on the same file.
+	#
+	my @st = Time::HiRes::stat($fn);
+	unless (@st) {
 		warn "import_file: \`$fb': does not exist\n";
 		return 0;
 	}
@@ -408,6 +707,14 @@ sub import_file
 
 	$oid = write_key($link);
 	setpresentkey($key) unless $nono;
+	unless ($nono) {
+		my ($inode, $size, $mtime) = @st[1, 7, 9];
+		my ($sec, $ps) = mtime_to_sec_ps($mtime);
+		write_maplog_entry(
+			cid_log_path($key), $urid,
+			format_inode_cache($inode, $size, $sec, $ps),
+		);
+	}
 	set_by_path(\%tree, $path, OS_IFLNK, 'blob', $oid);
 
 	1;
@@ -703,63 +1010,16 @@ if (system qw(git update-ref), 'refs/heads/git-annex', $myannex, $annex) {
 	$annex = $myannex;
 }
 
-sub read_jour {
-	# MapLog format:
-	# clock <> sp <> field <> sp <> value <> nl
-
-	my %jour;
-
-	# Copy only!  We want to round-trip.
-	chomp (my @lines = @_);
-
-	foreach (@lines) {
-		my ($clock, $field, $value) = split ' ', $_, 3;
-		$clock =~ s/s$//;
-
-	# Loose at tiebreakers; last critter wins?
-		unless (exists $jour{$field} && $clock < $jour{$field}->{clock}) {
-			$jour{$field} = {
-				clock => $clock,
-				value => $value,
-			};
-		}
-	}
-
-	%jour;
-}
-
-open my $lock, '>>', $JOUR_LOCK or die "open $JOUR_LOCK: $!\n";
-flock $lock, LOCK_EX or die "flock LOCK_EX: $!\n";
-my $jour_elog = File::Spec->catfile($JOUR_ROOT, "export.log");
-
-my (@jour, %jour);  # JoJo
-
-if (-f $jour_elog) {
-	open my $jour_elog, '<', $jour_elog or die "journal open export.log: $!\n";
-	@jour = <$jour_elog>;
-	close $jour_elog;
-} else {
-	@jour = `git cat-file blob refs/heads/git-annex:export.log 2>/dev/null`;
-}
-%jour = read_jour(@jour);
-
+#
+# export.log's field is "$myid:$urid" (the pair of local + remote
+# UUID), value is the bare export tree oid -- both exactly as before;
+# this is now just a call into the shared MapLog journal machinery
+# (see write_maplog_entry() and friends, defined earlier), which
+# locks/unlocks only around this one read-modify-write instead of
+# holding $JOUR_LOCKFH for the whole script run.
+#
 my $ouid = "$myid:$urid";
-unless (!( exists $jour{$ouid} ) or $witness > $jour{$ouid}->{clock}) {
-	#
-	# Lie about our clock, shhhhhh...
-	# (Git annex calls this thing "vector clock"; i have
-	# no idea what that is... perhaps vector = monotonic?)
-	#
-	$witness = $jour{$ouid}->{clock} + 1;
-}
-
-open my $elog, '>', $jour_elog
-	or die "journal open export.log: $!\n";
-print $elog @jour, "${witness}s $ouid $etree\n" and close $elog
-	or die "journal close export.log: $!\n";
-
-flock $lock, LOCK_UN;
-close $lock;
+write_maplog_entry("export.log", $ouid, $etree, $witness);
 
 if (my $err = system qw(git annex merge)) {
 	die "exec git annex merge: $!\n" if $err == -1;
