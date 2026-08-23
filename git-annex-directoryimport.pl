@@ -40,7 +40,7 @@ sub OS_ISDIR
 my $prog = basename($0);
 my $usage = (
 	"usage: $prog "
-	. "[--batch [-z]] [--nono] <hash-object args...> "
+	. "[--batch [-z]] [--nono] [--ask tty] <hash-object args...> "
 	. "remote [branch:]path\n"
 );
 my $status = 0;
@@ -52,6 +52,7 @@ GetOptions(
 	'b|backend=s' => \my $backend, 'rekey' => \my $rekey,
 	'f|filter=s' => \my $sniffr,
 	'm|mimedb=s' => \my $mimedb,
+	'ask=s' => \my $ask,
 ) or die $usage;
 
 if ($dohelp) {
@@ -793,6 +794,50 @@ sub set_by_path
 	}
 }
 
+#
+# Interactive y/N prompt over an explicit controlling TTY (--ask
+# $(tty)), NOT stdin/stdout: our stdout is the key/path batch protocol
+# (piped onward to `git mktree --batch`, etc.), and stderr may well be
+# /dev/null, so neither is a safe place to surface a question to a
+# human -- the TTY passed via --ask is the only reliable channel back
+# to whoever's driving this run.
+#
+# Opens $ask fresh on every call (no long-lived handle to fumble
+# across retries), writes the prompt, reads one line back.  Returns
+# true only for a bare "y"/"Y" answer -- anything else (blank Enter
+# included) is "no", matching the (y/N) default shown.  If the tty
+# can't be opened, or hits EOF before answering, warns once and
+# returns false -- nothing further to ask, so treat it as "no".
+#
+sub ask_yaNA
+{
+	my ($prompt) = @_;
+	my $tty;
+
+	unless (open $tty, '+>', $ask) {
+		warn "warn: unable to open tty \`$ask'\n";
+		return;
+	}
+
+	print $tty $prompt;
+	print $tty "(y/N) ";
+
+	my $answer = <$tty>;
+	unless (defined $answer) {
+		# Distinguish a clean EOF (tty closed at the other end) from
+		# an actual read error ($!) -- checked here, before close()
+		# has a chance to clobber $!.
+		warn "warn: unable to open tty \`$ask': " .
+			"@{[eof($tty) ? 'EOF' : qq($!)]}\n";
+		close $tty;
+		return;
+	}
+	close $tty;
+
+	chomp $answer;
+	$answer =~ /^y$/i;
+}
+
 sub import_file
 {
 	my ($fb, $fn, $key, $link, $oid);
@@ -828,14 +873,29 @@ sub import_file
 		warn "import_file: \`$fb': not representable as a sane Unix path\n";
 	}
 
-	$key = file_hash($fb);
-	unless (length $key) {
-		# file_hash() already warned about the specific failure
-		# (e.g. an I/O error reading a flaky mount) -- treat it the
-		# same as the does-not-exist/not-readable checks above and
-		# skip this file, rather than pressing on with an empty key
-		# that'll corrupt the setpresentkey batch stream downstream.
-		return 0;
+	{
+		$key = file_hash($fb);
+		unless (length $key) {
+			# file_hash() already warned about the specific failure
+			# (e.g. an I/O error reading a flaky mount).  With --ask,
+			# give a human at the other end of that tty a chance to
+			# fix the underlying problem (remount, etc.) and retry
+			# before giving up on this file -- otherwise (or if they
+			# decline) treat it the same as the does-not-exist/
+			# not-readable checks above and skip this file, rather
+			# than pressing on with an empty key that'll corrupt the
+			# setpresentkey batch stream downstream.
+			if ($ask && ask_yaNA(<<TRYAGAIN))
+File \`$fb' is OFFLINE.
+Would you like to continue?
+TRYAGAIN
+			{
+				redo;
+			}
+			else {
+				return 0;
+			}
+		}
 	}
 	print "$key\t$path\n";
 
