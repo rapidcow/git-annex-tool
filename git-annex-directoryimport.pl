@@ -945,7 +945,20 @@ TRYAGAIN
 
 	{
 		my @link;
-		push @link, ('..') x pplen("$topath/$key");
+		#
+		# The symlink resolves relative to ITS OWN parent directory,
+		# i.e. dirname("$topath/$path") -- NOT $topath plus one more
+		# level for $key, which is what this used to compute.  $key
+		# is always exactly one path component (no slashes), so using
+		# it here as a stand-in for $path's own trailing filename
+		# happened to only be off by one for a flat import (no
+		# subdirectories in $path) -- and was flat-out wrong for a
+		# nested one, since it ignored $path's own nesting entirely.
+		# pplen("$topath/$path") counts $path's trailing filename
+		# too, so subtract 1 for that to get the parent directory's
+		# depth -- correct for both flat and nested $path.
+		#
+		push @link, ('..') x (pplen("$topath/$path") - 1);
 		push @link, split '/', '.git/annex/objects';
 		push @link, hashdirmixed($key), $key, $key;
 		$link = join '/', @link;
