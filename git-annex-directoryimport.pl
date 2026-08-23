@@ -829,6 +829,14 @@ sub import_file
 	}
 
 	$key = file_hash($fb);
+	unless (length $key) {
+		# file_hash() already warned about the specific failure
+		# (e.g. an I/O error reading a flaky mount) -- treat it the
+		# same as the does-not-exist/not-readable checks above and
+		# skip this file, rather than pressing on with an empty key
+		# that'll corrupt the setpresentkey batch stream downstream.
+		return 0;
+	}
 	print "$key\t$path\n";
 
 	{
