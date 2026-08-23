@@ -82,7 +82,7 @@ my $JOUR_ROOT = File::Spec->catfile($GIT_DIR, "annex", "journal");
 open my $jour_lock, '>>', $JOUR_LOCK or die "open $JOUR_LOCK: $!\n";
 
 #
-# Precise (BSD/Darwin-only, for now) nanosecond-exact stat(), via
+# Precise (BSD/Darwin/Linux, for now) nanosecond-exact stat(), via
 # Inline::C -- see mtime_to_sec_ps()'s big comment for WHY this is
 # needed: Time::HiRes::stat's IEEE double can't exactly represent
 # nanosecond-resolution mtimes at current epoch magnitudes, but
@@ -92,11 +92,13 @@ open my $jour_lock, '>>', $JOUR_LOCK or die "open $JOUR_LOCK: $!\n";
 # Only attempted when we'll actually need it ($nono skips all CID
 # writing, so skip the compile too -- no reason to risk a missing
 # C-compiler failure on a codepath that doesn't need it) and only on
-# platforms with the `st_mtimespec.tv_sec`/`.tv_nsec` struct stat
-# fields -- that's Darwin and the *BSDs; Linux uses `st_mtim` instead
-# (different field name, same idea) and is deliberately NOT handled
-# here yet ("we can figure out linux tomorrow").  Anywhere else
-# (Linux, Windows, whatever), $HAVE_PRECISE_STAT stays false and
+# platforms where we know which struct-stat field carries the
+# sub-second mtime as an exact integer timespec: Darwin/*BSD name it
+# `st_mtimespec.tv_sec`/`.tv_nsec`; Linux names the same idea
+# `st_mtim.tv_sec`/`.tv_nsec` (glibc exposes `st_mtim` when
+# _POSIX_C_SOURCE >= 200809L, which we define explicitly below rather
+# than relying on glibc's default feature-test macros).  Anywhere
+# else (Windows, whatever), $HAVE_PRECISE_STAT stays false and
 # import_file() falls back to the existing Time::HiRes-based
 # mtime_to_sec_ps() -- imprecise, but present -- with a one-time
 # warning so that fallback can't silently become "the normal path"
@@ -107,7 +109,8 @@ my $warned_imprecise_stat = 0;
 
 unless ($nono) {
 	my %bsdish = map { $_ => 1 } qw(darwin freebsd openbsd netbsd dragonfly);
-	if ($bsdish{$^O}) {
+	my $is_linux = $^O eq 'linux';
+	if ($bsdish{$^O} || $is_linux) {
 		#
 		# Cache compiled output under .git/annex/, not the default
 		# (cwd/_Inline/) -- we don't want to litter the repo's
@@ -117,25 +120,22 @@ unless ($nono) {
 		# see final report for measured numbers).
 		#
 		my $inline_dir = File::Spec->catdir($GIT_DIR, "annex", "directoryimport-inline");
-		eval {
-			require File::Path;
-			File::Path::make_path($inline_dir);
-			require Inline;
-			Inline->import(C => Config => DIRECTORY => $inline_dir);
-			Inline->import(C => <<'END_C');
+		my $mtime_field = $is_linux ? 'st_mtim' : 'st_mtimespec';
+		my $feature_defines = $is_linux ? "#define _POSIX_C_SOURCE 200809L\n" : "";
+		my $c_src = $feature_defines . <<"END_C";
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <stdio.h>
 
 /*
  * One stat(2) call -- inode, size, and raw integer mtime
- * seconds+nanoseconds (st_mtimespec, the BSD/Darwin struct stat
- * field name; Linux's is st_mtim, deliberately not handled here),
- * space-separated in a static buffer.  All four numbers come from
- * the SAME syscall, so they're guaranteed to describe the same
- * snapshot of the file (no TOCTOU window between separately
- * fetching inode vs. size vs. mtime).  No floating point anywhere
- * on this side -- nsec is a plain integer, exact.
+ * seconds+nanoseconds ($mtime_field, exact-integer timespec
+ * struct stat field on this platform), space-separated in a static
+ * buffer.  All four numbers come from the SAME syscall, so they're
+ * guaranteed to describe the same snapshot of the file (no TOCTOU
+ * window between separately fetching inode vs. size vs. mtime).  No
+ * floating point anywhere on this side -- nsec is a plain integer,
+ * exact.
  *
  * Empty string return means stat() failed (nonexistent, EACCES on
  * a parent dir, etc.); caller treats that like -e failing.
@@ -145,19 +145,25 @@ char* gadi_precise_stat(char *path) {
 	struct stat st;
 
 	if (stat(path, &st) != 0) {
-		buf[0] = '\0';
+		buf[0] = '\\0';
 		return buf;
 	}
 
 	snprintf(buf, sizeof(buf), "%llu %llu %ld %ld",
 		(unsigned long long) st.st_ino,
 		(unsigned long long) st.st_size,
-		(long) st.st_mtimespec.tv_sec,
-		(long) st.st_mtimespec.tv_nsec);
+		(long) st.$mtime_field.tv_sec,
+		(long) st.$mtime_field.tv_nsec);
 
 	return buf;
 }
 END_C
+		eval {
+			require File::Path;
+			File::Path::make_path($inline_dir);
+			require Inline;
+			Inline->import(C => Config => DIRECTORY => $inline_dir);
+			Inline->import(C => $c_src);
 			1;
 		} or do {
 			my $err = $@;
