@@ -289,8 +289,8 @@ sub populate_tree_from_git
 {
 	my ($tree, $tish) = @_;
 
-	open my $ls, '-|', qw(git ls-tree -r -z), $tish
-		or die "exec ls-tree -r -z $tish: $!\n";
+	open my $ls, '-|', qw(git ls-tree --full-tree -r -z), $tish
+		or die "exec ls-tree --full-tree -r -z $tish: $!\n";
 
 	local $/ = "\0";
 	while (<$ls>) {
@@ -304,7 +304,7 @@ sub populate_tree_from_git
 		my $why = $! ? "due to error: $!"
 			: $? & 127 ? "with signal @{[$? & 127]}"
 			: "with code @{[$? >> 8]}";
-		die "ls-tree -r -z $tish exited $why\n";
+		die "ls-tree --full-tree -r -z $tish exited $why\n";
 	}
 }
 
@@ -1167,8 +1167,8 @@ sub set_tree_by_path
 	my ($tish, $edit) = @_;
 	my (@line, $toid);
 
-	open my $ls, '-|', qw(git ls-tree -z), $tish
-		or die "exec ls-tree -z $tish: $!\n";
+	open my $ls, '-|', qw(git ls-tree --full-tree -z), $tish
+		or die "exec ls-tree --full-tree -z $tish: $!\n";
 
 	# Round-trip other tree entries
 
@@ -1194,7 +1194,7 @@ sub set_tree_by_path
 		my $why = $! ? "due to error: $!"
 			: $? & 127 ? "with signal @{[$? & 127]}"
 			: "with code @{[$? >> 8]}";
-		die "ls-tree -z exited $why\n";
+		die "ls-tree --full-tree -z exited $why\n";
 	}
 
 	while (my ($tk, $tv) = each %$edit) {
