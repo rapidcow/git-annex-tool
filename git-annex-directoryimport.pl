@@ -40,7 +40,7 @@ sub OS_ISDIR
 my $prog = basename($0);
 my $usage = (
 	"usage: $prog "
-	. "[--batch [-z]] [--nono] [--ask tty] <hash-object args...> "
+	. "[--batch [-z]] [--nono] [--ask tty] [--amend] <hash-object args...> "
 	. "remote [branch:]path\n"
 );
 my $status = 0;
@@ -53,6 +53,7 @@ GetOptions(
 	'f|filter=s' => \my $sniffr,
 	'm|mimedb=s' => \my $mimedb,
 	'ask=s' => \my $ask,
+	'amend' => \my $amend,
 ) or die $usage;
 
 if ($dohelp) {
@@ -267,6 +268,46 @@ if (length $branch) {
 
 my %tree;
 
+#
+# --amend support: pre-populate %tree with the existing contents of
+# $base:$topath, so a partial (re-)import -- a handful of files
+# passed this run, e.g. to replace a couple that turned out corrupt --
+# only overwrites those specific entries downstream in
+# set_tree_by_path(), rather than %tree starting empty and wiping out
+# every previously-imported file under $topath that isn't part of
+# this run's batch.  (Everything OUTSIDE $topath is already preserved
+# unconditionally by set_tree_by_path()'s own round-tripping of
+# sibling entries -- see its ls-tree loop below -- so --amend only
+# needs to concern itself with $topath's own contents.)
+#
+# `git ls-tree -r` recursively lists only the leaves (blobs etc, no
+# intermediate tree entries) with full paths relative to $tish --
+# exactly the input shape set_by_path() already knows how to fold
+# into %tree, synthesizing the intermediate directory nodes itself.
+#
+sub populate_tree_from_git
+{
+	my ($tree, $tish) = @_;
+
+	open my $ls, '-|', qw(git ls-tree -r -z), $tish
+		or die "exec ls-tree -r -z $tish: $!\n";
+
+	local $/ = "\0";
+	while (<$ls>) {
+		chomp;
+		my ($info, $name) = split /\t/, $_, 2;
+		my ($mode, $type, $oid) = split ' ', $info, 3;
+		set_by_path($tree, $name, $mode, $type, $oid);
+	}
+
+	unless ($! = 0, close $ls) {
+		my $why = $! ? "due to error: $!"
+			: $? & 127 ? "with signal @{[$? & 127]}"
+			: "with code @{[$? >> 8]}";
+		die "ls-tree -r -z $tish exited $why\n";
+	}
+}
+
 # Sanity check: we only import to a (new, or possibly existing) tree.
 #
 # This will be quite noisy on new paths without
@@ -280,6 +321,9 @@ my %tree;
 	if (defined $type && (chomp $type, $type ne 'tree')) {
 		die "E: refusing to clobber a $type at path `$base:$topath'.\n";
 	}
+
+	populate_tree_from_git(\%tree, "$base:$topath")
+		if $amend && defined $type && $type eq 'tree';
 }
 
 # Save git-annex state
