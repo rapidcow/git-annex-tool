@@ -864,7 +864,7 @@ sub ask_yaNA
 	}
 
 	print $tty $prompt;
-	print $tty "(y/N) ";
+	print $tty " (y/N) ";
 
 	my $answer = <$tty>;
 	unless (defined $answer) {
