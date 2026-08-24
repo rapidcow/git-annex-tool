@@ -364,7 +364,7 @@ push @hash_ob_argv, '--mimedb'  => $mimedb   if defined $mimedb;
 push @hash_ob_argv, '--rekey'                if defined $rekey;
 
 my $tmp = tempdir( CLEANUP => 1 );
-adopt my $hd = open2 my ($hi, $ho), 'git', -C => $root,
+adopt my $hd = open2 my ($hi, $ho), 'git',
 	'annex-hash-object', qw(-u --batch -z), @hash_ob_argv;
 adopt my $wd = open2 my ($wi, $wo), qw(git
 	hash-object --stdin-paths --no-filters),
@@ -918,7 +918,7 @@ sub import_file
 	}
 
 	{
-		$key = file_hash($fb);
+		$key = file_hash($fn);
 		unless (length $key) {
 			# file_hash() already warned about the specific failure
 			# (e.g. an I/O error reading a flaky mount).  With --ask,
