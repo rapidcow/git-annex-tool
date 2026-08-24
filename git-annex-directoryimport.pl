@@ -855,7 +855,7 @@ sub set_by_path
 #
 sub ask_yaNA
 {
-	my ($prompt) = @_;
+	chomp (my ($prompt) = @_);
 	my $tty;
 
 	unless (open $tty, '+>', $ask) {
