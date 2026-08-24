@@ -104,6 +104,9 @@ if (defined $mimedb) {
 sub size_hash
 {
 	my ($cls, $file) = @_;
+	my @stat = stat $file or die "size_hash: stat $file: $!\n";
+	my $st_size = $stat[7];
+
 	open my $fh, '<', $file or die "size_hash: open $file: $!\n";
 	binmode($fh);
 
@@ -117,6 +120,8 @@ sub size_hash
 		$size += $len;
 	}
 	eof($fh) and close $fh or die "size_hash: read $file: $!\n";
+	$size == $st_size or die "size_hash: st_size $st_size != $size read\n";
+
 	($size, $dgst->hexdigest);
 }
 
