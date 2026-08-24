@@ -931,7 +931,7 @@ sub import_file
 			# setpresentkey batch stream downstream.
 			if ($ask && ask_yaNA(<<TRYAGAIN))
 File \`$fb' is OFFLINE.
-Would you like to continue?
+Would you like to redo?
 TRYAGAIN
 			{
 				redo;
