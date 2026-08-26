@@ -1271,7 +1271,7 @@ my $myannex = commit (
 $myannex = commit (
 	"refs/remotes/$remote/git-annex",
 	$myannex,
-	"undo graft\n", set_tree (
+	"un-graft\n", set_tree (
 		$myannex,
 		"export.tree" => undef,
 	)
