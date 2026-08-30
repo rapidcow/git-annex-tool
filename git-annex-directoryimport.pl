@@ -1077,6 +1077,7 @@ sub run_touch
 	if (my $err = system qw(git annex merge)) {
 		die "exec git annex merge: $!\n" if $err == -1;
 		die "git annex merge died of signal @{[$err & 127]}\n" if $err & 127;
+		die "git annex merge exited with code @{[$err >> 8]}\n" if $err >> 8;
 	}
 
 	exit ($ok ? 0 : 1);
