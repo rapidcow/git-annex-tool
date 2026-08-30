@@ -245,8 +245,6 @@ if ($branch eq 'git-annex') {
 # A trailing slash is OK
 $topath =~ s/\/$//;
 
-run_touch() if $touch;   # never returns
-
 # Save base tree
 
 #
@@ -280,14 +278,23 @@ if (length $branch) {
 	$orig = `git rev-parse --verify refs/heads/$branch`;
 	defined $orig or exit ($? >> 8 || $! || 255);
 	chomp $orig;
-	system "git update-ref refs/remotes/$remote/$branch $orig"
-		and exit ($? || $! || 255);
+	#
+	# --touch doesn't regard refs/remotes/$remote/* at all -- it's not
+	# creating an export, just refreshing CID entries -- so skip this
+	# bookkeeping ref update for it.
+	#
+	unless ($touch) {
+		system "git update-ref refs/remotes/$remote/$branch $orig"
+			and exit ($? || $! || 255);
+	}
 	$base = `git rev-parse --verify $orig^{tree}`;
 	defined $base or exit ($? >> 8 || $! || 255);
 	chomp $base;
 } else {
 	$base = EMPTY;
 }
+
+run_touch($orig) if $touch;   # never returns
 
 my %tree;
 
@@ -918,8 +925,10 @@ sub ask_yaNA
 # format_inode_cache/write_maplog_entry pipeline import_file() uses,
 # just without any of the hashing/tree-building around it.
 #
-# $base is the tree ($branch^{tree}) to resolve the git file against;
-# passed in explicitly (rather than closed over) so this plain
+# $base is already the resolved tree at refs/heads/$branch:$topath
+# (see run_touch() below) -- NOT the branch's root tree -- so paths
+# are looked up directly under it, with no further $topath prefixing.
+# Passed in explicitly (rather than closed over) so this plain
 # top-level sub has no dependency on run_touch()'s own scope.
 #
 # Returns true on success; on any per-file problem (missing from the
@@ -941,8 +950,6 @@ sub touch_file
 		return 0;
 	}
 
-	my $gitpath = length($topath) ? "$topath/$path" : $path;
-
 	my $content;
 	{
 		#
@@ -953,17 +960,19 @@ sub touch_file
 		# git's own "fatal: ..." on a missing path is useful noise,
 		# not something to hide.
 		#
-		open my $cf, '-|', qw(git cat-file -p), "$base:$gitpath"
+		open my $cf, '-|', qw(git cat-file -p), "$base:$path"
 			or die "exec git cat-file: $!\n";
 		local $/;
 		$content = <$cf>;
 		unless (close $cf) {
-			warn "touch_file: \`$fb': not found at \`$branch:$gitpath'\n";
+			warn "touch_file: \`$fb': not found at ".
+				"\`$branch:$topath/$path'\n";
 			return 0;
 		}
 	}
 	unless (defined $content && length $content) {
-		warn "touch_file: \`$fb': empty git file at \`$branch:$gitpath'\n";
+		warn "touch_file: \`$fb': empty git file at ".
+			"\`$branch:$topath/$path'\n";
 		return 0;
 	}
 	chomp $content;
@@ -1010,50 +1019,44 @@ sub touch_file
 }
 
 #
-# --touch's whole run: read-only against $branch (no update-ref, no
-# graft dance, no tree/commit at all -- the branch named in the
-# second argument is used solely to read back the already-imported
-# tree), refresh each requested file's CID journal entry via
-# touch_file() above, then fold the journal with a plain `git annex
-# merge` (no `-c` overrides, so regular git config -- e.g. whatever
-# the user has set for annex.* -- fully applies) and exit.  Never
-# returns.
+# --touch's whole run: read-only against refs/heads/$branch (no
+# update-ref, no graft dance, no tree/commit at all -- the branch
+# named in the second argument is used solely to read back the
+# already-imported tree).  Lenient about that tree-ish: a single
+# "does $orig:$topath exist" check, rather than separately requiring
+# $topath to exist as its own additional step -- if it parses, we use
+# it, whatever it turns out to be.
+#
+# $orig -- refs/heads/$branch's commit -- is passed in already
+# resolved by our caller (it needed it anyway, to pin the base tree
+# for the normal, non-touch import machinery this call sits between);
+# no need to re-resolve $branch from scratch here.  Reusing that one
+# frozen commit for the tree lookup (and everything downstream: every
+# touch_file() call and the export.log write) rather than re-deriving
+# it from $branch again means a concurrent commit landing on the
+# branch mid-run can't produce inconsistent results across this run's
+# own file lookups.
+#
+# Refreshes each requested file's CID journal entry via touch_file()
+# above, and unconditionally refreshes export.log's own entry for this
+# remote to match (same vector-clock journal machinery as the CID
+# entries) -- export.log is written to, never read as a precondition:
+# we don't care whether it already has an entry for this remote or
+# not, since --touch doesn't treat it as authoritative.
+#
+# Finally folds the journal with a plain `git annex merge` (no `-c`
+# overrides, so regular git config -- e.g. whatever the user has set
+# for annex.* -- fully applies) and exits.  Never returns.
 #
 sub run_touch
 {
-	length $branch or die "--touch requires a branch in [branch:]path\n";
+	my ($orig) = @_;
+	defined $orig or die "E: \`$branch' does not exist\n";
 
-	my $orig = `git rev-parse --verify refs/heads/$branch`;
-	defined $orig or exit ($? >> 8 || $! || 255);
-	chomp $orig;
-	my $base = `git rev-parse --verify $orig^{tree}`;
-	defined $base or exit ($? >> 8 || $! || 255);
-	chomp $base;
-
-	{
-		open my $out, '-|', qw(git cat-file -t), "$base:$topath"
-			or die "exec git cat-file: $!\n";
-		my $type = <$out>;
-		close $out;
-		unless (defined $type && (chomp $type, $type eq 'tree')) {
-			die "E: no tree at \`$branch:$topath'.\n";
-		}
-	}
-
-	#
-	# --touch only refreshes CID entries for keys a real import already
-	# vouched for; refuse to run if this remote was never exported to
-	# at all (i.e. get the most recent export.log entry for it, and
-	# require that it exist).
-	#
-	my $ouid = "$myid:$urid";
-	{
-		my @lines = `git cat-file blob refs/heads/git-annex:export.log 2>/dev/null`;
-		my %jour = read_maplog(@lines);
-		exists $jour{$ouid}
-			or die "no prior export recorded for remote \`$remote' " .
-				"(missing \`$ouid' in export.log); nothing to touch\n";
-	}
+	chomp (my $base = `git rev-parse --verify --quiet "$orig:$topath"`);
+	length $base or die "E: \`$branch:$topath' does not exist\n";
+	chomp (my $type = `git cat-file -t "$base"`);
+	$type eq 'tree' or die "E: \`$branch:$topath' is a $type, not a tree\n";
 
 	my $ok = 1;
 	if (@path) {
@@ -1068,6 +1071,8 @@ sub run_touch
 			touch_file($_, $base) or $ok = 0;
 		}
 	}
+
+	write_maplog_entry("export.log", "$myid:$urid", $base);
 
 	if (my $err = system qw(git annex merge)) {
 		die "exec git annex merge: $!\n" if $err == -1;
