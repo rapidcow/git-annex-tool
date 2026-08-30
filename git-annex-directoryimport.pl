@@ -42,6 +42,7 @@ my $usage = (
 	"usage: $prog "
 	. "[--batch [-z]] [--nono] [--ask tty] [--amend] <hash-object args...> "
 	. "remote [branch:]path\n"
+	. "       $prog --touch [--batch [-z]] remote branch:path [path ...]\n"
 );
 my $status = 0;
 
@@ -54,6 +55,7 @@ GetOptions(
 	'm|mimedb=s' => \my $mimedb,
 	'ask=s' => \my $ask,
 	'amend' => \my $amend,
+	'touch' => \my $touch,
 ) or die $usage;
 
 if ($dohelp) {
@@ -66,6 +68,25 @@ my ($remote, $target, @path) = @ARGV;
 
 ($stdin or @path) or die "missing --batch and import paths\n";
 ($stdin xor @path) or die "--batch mode and import paths are mutually exclusive\n";
+
+#
+# --touch is a whole separate, much cheaper mode: it doesn't hash
+# anything or write any new tree/commit -- it just re-derives each
+# file's already-known key (by reading it back out of the git tree
+# a prior import already wrote) and refreshes that key's CID journal
+# entry, so an export remote's presence check passes again without
+# redoing the import.  None of the other flags below have any meaning
+# for it.
+#
+if ($touch) {
+	$amend and die "--touch: cannot be combined with --amend\n";
+	$rekey and die "--touch: cannot be combined with --rekey\n";
+	defined $backend and die "--touch: cannot be combined with --backend\n";
+	defined $sniffr and die "--touch: cannot be combined with --filter\n";
+	defined $mimedb and die "--touch: cannot be combined with --mimedb\n";
+	defined $ask and die "--touch: cannot be combined with --ask\n";
+	$nono and die "--touch: cannot be combined with --nono\n";
+}
 
 my $GIT_DIR = `git rev-parse --git-dir`;
 defined $GIT_DIR or die "cannot haz GIT_DIR (Not in a git repository?)\n";
@@ -257,14 +278,23 @@ if (length $branch) {
 	$orig = `git rev-parse --verify refs/heads/$branch`;
 	defined $orig or exit ($? >> 8 || $! || 255);
 	chomp $orig;
-	system "git update-ref refs/remotes/$remote/$branch $orig"
-		and exit ($? || $! || 255);
+	#
+	# --touch doesn't regard refs/remotes/$remote/* at all -- it's not
+	# creating an export, just refreshing CID entries -- so skip this
+	# bookkeeping ref update for it.
+	#
+	unless ($touch) {
+		system "git update-ref refs/remotes/$remote/$branch $orig"
+			and exit ($? || $! || 255);
+	}
 	$base = `git rev-parse --verify $orig^{tree}`;
 	defined $base or exit ($? >> 8 || $! || 255);
 	chomp $base;
 } else {
 	$base = EMPTY;
 }
+
+run_touch($orig) if $touch;   # never returns
 
 my %tree;
 
@@ -880,6 +910,176 @@ sub ask_yaNA
 
 	chomp $answer;
 	$answer =~ /^y$/i;
+}
+
+#
+# --touch's per-file worker.  Unlike import_file(), this never hashes
+# file content: the key is already known -- it's sitting right there
+# as the final path component of whatever a prior import wrote as the
+# git file's content (an annex symlink target, or the equivalent
+# pointer-file text; both end in ".../<key>/<key>"), exactly the same
+# "basename() of a .../key/key-shaped string" trick write_key() above
+# already relies on.  We just read that back with git-cat-file, then
+# refresh the (key, this remote)'s CID journal entry from a fresh
+# stat() of the actual on-disk file -- the same stat/precise_stat/
+# format_inode_cache/write_maplog_entry pipeline import_file() uses,
+# just without any of the hashing/tree-building around it.
+#
+# $base is already the resolved tree at refs/heads/$branch:$topath
+# (see run_touch() below) -- NOT the branch's root tree -- so paths
+# are looked up directly under it, with no further $topath prefixing.
+# Passed in explicitly (rather than closed over) so this plain
+# top-level sub has no dependency on run_touch()'s own scope.
+#
+# Returns true on success; on any per-file problem (missing from the
+# tree, missing/unreadable on disk, ...) warns and returns false --
+# never dies, so one bad file doesn't abort the whole batch.
+#
+sub touch_file
+{
+	my ($fb, $base) = @_;
+
+	if (File::Spec->file_name_is_absolute($fb)) {
+		warn "touch_file: \`$fb': absolute path\n";
+		return 0;
+	}
+
+	my $path = sane_unix_path($fb);
+	unless (defined $path) {
+		warn "touch_file: \`$fb': not representable as a sane Unix path\n";
+		return 0;
+	}
+
+	my $content;
+	{
+		#
+		# Deliberately not batched (-p, not --batch): --touch is not
+		# the hot path the main import loop is, so a plain per-file
+		# git-cat-file is fine.  Also deliberately not silencing
+		# stderr -- same philosophy as the "Sanity check" block above:
+		# git's own "fatal: ..." on a missing path is useful noise,
+		# not something to hide.
+		#
+		open my $cf, '-|', qw(git cat-file -p), "$base:$path"
+			or die "exec git cat-file: $!\n";
+		local $/;
+		$content = <$cf>;
+		unless (close $cf) {
+			warn "touch_file: \`$fb': not found at ".
+				"\`$branch:$topath/$path'\n";
+			return 0;
+		}
+	}
+	unless (defined $content && length $content) {
+		warn "touch_file: \`$fb': empty git file at ".
+			"\`$branch:$topath/$path'\n";
+		return 0;
+	}
+	chomp $content;
+	my $key = basename($content);
+	unless (length $key) {
+		warn "touch_file: \`$fb': could not derive a key from \`$content'\n";
+		return 0;
+	}
+
+	my $fn = File::Spec->join($root, $fb);
+	my @st = Time::HiRes::stat($fn);
+	unless (@st) {
+		warn "touch_file: \`$fb': does not exist\n";
+		return 0;
+	}
+	unless (-f _) {
+		warn "touch_file: \`$fb': not a file\n";
+		return 0;
+	}
+	unless (-r _) {
+		warn "touch_file: \`$fb': file not readable\n";
+		return 0;
+	}
+
+	my ($inode, $size, $sec, $ps) = precise_stat($fn);
+	unless (defined $ps) {
+		unless ($warned_imprecise_stat) {
+			warn "warning: no precise sub-second stat() available " .
+				"on this platform (\$^O=$^O) -- content-identifier " .
+				"mtimes will use Time::HiRes's imprecise double, " .
+				"which may not exactly match what a later fsck " .
+				"recomputes on nanosecond-resolution filesystems\n";
+			$warned_imprecise_stat = 1;
+		}
+		($inode, $size) = @st[1, 7];
+		($sec, $ps) = mtime_to_sec_ps($st[9]);
+	}
+	write_maplog_entry(
+		cid_log_path($key), $urid,
+		format_inode_cache($inode, $size, $sec, $ps),
+	);
+
+	1;
+}
+
+#
+# --touch's whole run: read-only against refs/heads/$branch (no
+# update-ref, no graft dance, no tree/commit at all -- the branch
+# named in the second argument is used solely to read back the
+# already-imported tree).  Lenient about that tree-ish: a single
+# "does $orig:$topath exist" check, rather than separately requiring
+# $topath to exist as its own additional step -- if it parses, we use
+# it, whatever it turns out to be.
+#
+# $orig -- refs/heads/$branch's commit -- is passed in already
+# resolved by our caller (it needed it anyway, to pin the base tree
+# for the normal, non-touch import machinery this call sits between);
+# no need to re-resolve $branch from scratch here.  Reusing that one
+# frozen commit for the tree lookup (and everything downstream: every
+# touch_file() call and the export.log write) rather than re-deriving
+# it from $branch again means a concurrent commit landing on the
+# branch mid-run can't produce inconsistent results across this run's
+# own file lookups.
+#
+# Refreshes each requested file's CID journal entry via touch_file()
+# above, and unconditionally refreshes export.log's own entry for this
+# remote to match (same vector-clock journal machinery as the CID
+# entries) -- export.log is written to, never read as a precondition:
+# we don't care whether it already has an entry for this remote or
+# not, since --touch doesn't treat it as authoritative.
+#
+# Finally folds the journal with a plain `git annex merge` (no `-c`
+# overrides, so regular git config -- e.g. whatever the user has set
+# for annex.* -- fully applies) and exits.  Never returns.
+#
+sub run_touch
+{
+	my ($orig) = @_;
+	defined $orig or die "E: \`$branch' does not exist\n";
+
+	chomp (my $base = `git rev-parse --verify --quiet "$orig:$topath"`);
+	length $base or die "E: \`$branch:$topath' does not exist\n";
+	chomp (my $type = `git cat-file -t "$base"`);
+	$type eq 'tree' or die "E: \`$branch:$topath' is a $type, not a tree\n";
+
+	my $ok = 1;
+	if (@path) {
+		foreach (@path) {
+			touch_file($_, $base) or $ok = 0;
+		}
+	} else {
+		local $/ = "\0" if $NULmode;
+		while (<STDIN>) {
+			chomp;
+			unquote() if /^"/ && !$NULmode;
+			touch_file($_, $base) or $ok = 0;
+		}
+	}
+
+	write_maplog_entry("export.log", "$myid:$urid", $base);
+
+	if (my $err = system qw(git annex merge)) {
+		die "exec git annex merge: $!\n" if $err == -1;
+		die "git annex merge died of signal @{[$err & 127]}\n" if $err & 127;
+	}
+
+	exit ($ok ? 0 : 1);
 }
 
 sub import_file
