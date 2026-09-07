@@ -13,7 +13,7 @@ use File::Spec;
 use Getopt::Long;
 use List::Util qw(any all);
 use IPC::Open2;
-use POSIX qw(:sys_wait_h);  # WNOHANG
+use POSIX qw(:sys_wait_h access R_OK);  # WNOHANG; access() -- see -r _ below
 use Time::HiRes ();  # sub-second stat(), for content-identifier logging
 
 # Octal stat (OS) constants
@@ -992,7 +992,14 @@ sub touch_file
 		warn "touch_file: \`$fb': not a file\n";
 		return 0;
 	}
-	unless (-r _) {
+	#
+	# A real access(2), not -r _: on FUSE-backed emulated storage
+	# (e.g. Android's scoped-storage daemon), the stat mode/uid/gid
+	# -r bases its answer on are a fixed compatibility fiction --
+	# the daemon's own access() check is the actual authority and
+	# can disagree with them in either direction.
+	#
+	unless (access($fn, R_OK)) {
 		warn "touch_file: \`$fb': file not readable\n";
 		return 0;
 	}
@@ -1108,7 +1115,7 @@ sub import_file
 		warn "import_file: \`$fb': not a file\n";
 		return 0;
 	}
-	unless (-r _) {
+	unless (access($fn, R_OK)) {
 		warn "import_file: \`$fb': file not readable\n";
 		return 0;
 	}
