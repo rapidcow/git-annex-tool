@@ -46,13 +46,13 @@ my @files = @ARGV;
 my $sniffy;
 if (defined $sniffr) {
 	$sniffy = which($sniffr);
-	defined $sniffy or die "filter from -f not found: $sniffr\n";
+	defined $sniffy or die "filter from -f not found: \`$sniffr'\n";
 }
 elsif (exists $ENV{GIT_ANNEX_HASH_OBJECT_FILTER} and my
 	$sniffe = $ENV{GIT_ANNEX_HASH_OBJECT_FILTER} ne '')
 {
 	$sniffy = which($sniffe);
-	defined $sniffy or die "filter from env not found: $sniffe\n";
+	defined $sniffy or die "filter from env not found: \`$sniffe'\n";
 }
 
 # MIME_TYPE => [ EXT0  EXT... ]
@@ -84,9 +84,9 @@ sub load_mimedb_from_spec {
 			load_mimedb(\*DATA) or die "load_mimedb: read DATA: $!\n";
 			seek DATA, $pos, SEEK_SET or die "load_mimedb: seek DATA: $!\n";
 		} else {
-			open my $fh or die "load_mimedb: open $db: $!\n";
+			open my $fh or die "load_mimedb: open \`$db': $!\n";
 			load_mimedb($fh) and close $fh
-				or die "load_mimedb: read $db: $!\n";
+				or die "load_mimedb: read \`$db': $!\n";
 		}
 	}
 }
@@ -104,10 +104,10 @@ if (defined $mimedb) {
 sub size_hash
 {
 	my ($cls, $file) = @_;
-	my @stat = stat $file or die "size_hash: stat $file: $!\n";
+	my @stat = stat $file or die "size_hash: stat \`$file': $!\n";
 	my $st_size = $stat[7];
 
-	open my $fh, '<', $file or die "size_hash: open $file: $!\n";
+	open my $fh, '<', $file or die "size_hash: open \`$file': $!\n";
 	binmode($fh);
 
 	my $size = 0;
@@ -119,7 +119,7 @@ sub size_hash
 		$dgst->add($s);
 		$size += $len;
 	}
-	eof($fh) and close $fh or die "size_hash: read $file: $!\n";
+	eof($fh) and close $fh or die "size_hash: read \`$file': $!\n";
 	$size == $st_size or die "size_hash: st_size $st_size != $size read\n";
 
 	($size, $dgst->hexdigest);
@@ -158,7 +158,7 @@ sub infer_extension
 sub infer_mime_type
 {
 	my ($file) = @_;
-	open my $fh, '<', $file or die "infer_mime_type: open $file: $!\n";
+	open my $fh, '<', $file or die "infer_mime_type: open \`$file': $!\n";
 	binmode($fh);
 
 {
@@ -166,7 +166,7 @@ sub infer_mime_type
 	# regarded as a read error by info_from_handle.
 	local $/ = \1;
 	unless (defined <$fh>) {
-		eof($fh) or die "infer_mime_type: read $file: $!\n";
+		eof($fh) or die "infer_mime_type: read \`$file': $!\n";
 		close $fh;
 		return "application/x-empty";
 	}
