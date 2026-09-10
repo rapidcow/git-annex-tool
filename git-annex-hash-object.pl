@@ -170,12 +170,12 @@ sub infer_mime_type
 		close $fh;
 		return "application/x-empty";
 	}
-	seek $fh, 0, SEEK_SET;
 }
 
-	my $info = $mg->info_from_handle($fh);
-	my $type = $info->{mime_type};
 	close $fh;
+
+	my $info = $mg->info_from_filename($file);
+	my $type = $info->{mime_type};
 
 	$type;
 }
